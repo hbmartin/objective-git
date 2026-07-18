@@ -319,7 +319,7 @@ struct GTRemoteCreatePayload {
 	int gitError = git_object_lookup(&obj, self.git_repository, oid, (git_object_t)type);
 	if (gitError < GIT_OK) {
 		if (error != NULL) {
-			char oid_str[GIT_OID_HEXSZ+1];
+			char oid_str[GIT_OID_SHA1_HEXSIZE + 1];
 			git_oid_tostr(oid_str, sizeof(oid_str), oid);
 			*error = [NSError git_errorFor:gitError description:@"Failed to lookup object" userInfo:@{GTGitErrorOID: [GTOID oidWithGitOid:oid]} failureReason:@"The object %s couldn't be found in the repository.", oid_str];
 		}
@@ -500,7 +500,7 @@ typedef void (^GTRepositoryBranchEnumerationBlock)(GTBranch *branch, BOOL *stop)
 
 	NSArray *remoteNames = [NSArray git_arrayWithStrarray:array];
 
-	git_strarray_free(&array);
+	git_strarray_dispose(&array);
 
 	return remoteNames;
 }
@@ -630,7 +630,7 @@ static int GTRepositoryForeachTagCallback(const char *name, git_oid *oid, void *
 
 	NSArray *referenceNames = [NSArray git_arrayWithStrarray:array];
 
-	git_strarray_free(&array);
+	git_strarray_dispose(&array);
 
 	return referenceNames;
 }
