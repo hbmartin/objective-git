@@ -35,7 +35,7 @@
 + (instancetype)git_dataWithBuffer:(git_buf *)buffer {
 	NSCParameterAssert(buffer != NULL);
 
-	if (buffer->size == 0) {
+	if (buffer->ptr == NULL || buffer->size == 0) {
 		git_buf_dispose(buffer);
 		*buffer = (git_buf)GIT_BUF_INIT;
 		return [self data];
