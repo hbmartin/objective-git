@@ -12,6 +12,7 @@ ObjectiveGit-iOS.framework/*
 External/*.a
 External/*.stamp
 External/*.dylib
+External/build/
 
 *.pbxuser
 *.perspective
