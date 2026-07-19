@@ -2,6 +2,14 @@
 
 set -e
 
+# This build is arm64-only, and script/bootstrap stages host-arch homebrew
+# libssh2/libcrypto next to the libgit2.a produced here; an Intel host would
+# silently assemble an unlinkable x86_64/arm64 mix.
+if [ "$(uname -m)" != "arm64" ]; then
+  echo "error: this build is arm64-only (script/bootstrap stages host-arch homebrew libssh2/libcrypto); an Apple Silicon host is required." >&2
+  exit 1
+fi
+
 # Resolve the repository root so the script behaves identically whether CI runs
 # it from the root or Xcode runs it from $SRCROOT.
 script_dir=$(cd "$(dirname "$0")" && pwd)
@@ -59,14 +67,9 @@ fi
 mkdir build
 cd build
 
+export ARCH_PREFIX=/opt/homebrew
+
 # OpenSSL is keg-only, so add its pkgconfig location manually
-if [ "$(uname -m)" = 'arm64' ]; then
-  echo "Running on a Apple Silicon M1"
-  export ARCH_PREFIX=/opt/homebrew
-else
-  echo "Running on a Apple x86"
-  export ARCH_PREFIX=/usr/local
-fi
 export PKG_CONFIG_PATH=$ARCH_PREFIX/opt/openssl/lib/pkgconfig:$ARCH_PREFIX/lib/pkgconfig
 
 # augment path to help it find cmake installed in /usr/local/bin,
