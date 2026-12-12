@@ -239,6 +239,11 @@ release binary:
 - The macOS static libgit2 is built with pthreads, SecureTransport HTTPS,
   and libssh2 SSH (`-DUSE_SSH=libssh2`); Homebrew `libssh2` is required on
   the host.
+- On Xcode 27, run the tests with `make test` (or pass
+  `MACOSX_DEPLOYMENT_TARGET=13.0` to `xcodebuild`). The test dependencies
+  Nimble, Quick and ZipArchive still declare macOS 10.15, below Xcode 27's
+  12.0 minimum, so running the tests from the Xcode IDE fails until they
+  publish releases with a newer target.
 - The test-fixture archive (`ObjectiveGitTests/fixtures/fixtures.zip`) no
   longer contains symlinks that point outside the archive; keep it that way
   if you modify it, or the upgraded SSZipArchive used by the test suite will

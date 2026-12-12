@@ -25,7 +25,15 @@ LIBGIT2_BUILD_DIR := External/libgit2/build
 RESULT_BUNDLE ?=
 RESULT_BUNDLE_ARG := $(if $(RESULT_BUNDLE),-resultBundlePath $(RESULT_BUNDLE))
 
-XCODEBUILD := xcodebuild -workspace $(WORKSPACE) -scheme "$(SCHEME)" ARCHS="$(ARCH)"
+# The test dependencies (Nimble, Quick, ZipArchive) declare macOS 10.15, which
+# Xcode 27 refuses to build ("supported deployment target versions is 12.0 to
+# ..."), and Quick has no newer release. Building every target in the
+# workspace for the framework's own minimum, macOS 13.0, gets past that and
+# changes nothing for ObjectiveGit itself. Drop this once the dependencies
+# raise their own targets.
+DEPLOYMENT_TARGET_OVERRIDES := MACOSX_DEPLOYMENT_TARGET=13.0
+
+XCODEBUILD := xcodebuild -workspace $(WORKSPACE) -scheme "$(SCHEME)" ARCHS="$(ARCH)" $(DEPLOYMENT_TARGET_OVERRIDES)
 
 MAKEFILE := $(firstword $(MAKEFILE_LIST))
 
