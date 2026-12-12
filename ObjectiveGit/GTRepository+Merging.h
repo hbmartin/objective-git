@@ -8,7 +8,7 @@
 
 #import <ObjectiveGit/GTRepository.h>
 #import <ObjectiveGit/GTIndexEntry.h>
-#import <git2/merge.h>
+#import "git2/merge.h"
 
 NS_ASSUME_NONNULL_BEGIN
 

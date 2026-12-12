@@ -59,6 +59,16 @@ Because XCFrameworks keep device and simulator slices separate:
   `IOS_SLICES="iphoneos:arm64 iphonesimulator:arm64"` (that value is the
   default).
 
+### Public headers need only the framework search path
+
+The public headers import libgit2's headers relative to the framework
+(`#import "git2/oid.h"`), so an app that links the built framework compiles
+`#import <ObjectiveGit/ObjectiveGit.h>`, `@import ObjectiveGit` or any single
+header with nothing more than the framework search path. If you added
+`ObjectiveGit.framework/Headers` to your header search paths to work around
+`'git2/...' file not found` errors, you can remove it. `make check-headers`
+checks this against a fresh build.
+
 ## 2. Compile-time API changes
 
 ### Transfer-progress blocks use `git_indexer_progress`

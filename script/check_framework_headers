@@ -1,0 +1,59 @@
+#!/bin/bash
+#
+# Compiles ObjectiveGit's public headers the way an app that links the built
+# framework sees them: with only the framework's folder on the framework
+# search path (-F) and no header search path into the framework. Each header
+# is imported on its own, then the whole framework through its module.
+#
+# The project's own targets can't catch a header that only compiles with
+# extra search paths, because they already have those paths set.
+#
+# Usage: script/check_framework_headers path/to/ObjectiveGit.framework
+
+set -euo pipefail
+
+if [ $# -ne 1 ] || [ ! -d "$1/Headers" ]; then
+    echo "usage: $0 path/to/ObjectiveGit.framework" >&2
+    exit 2
+fi
+
+framework_dir=$(cd "$(dirname "$1")" && pwd)
+framework_name=$(basename "$1" .framework)
+framework="${framework_dir}/${framework_name}.framework"
+
+work=$(mktemp -d)
+trap 'rm -rf "${work}"' EXIT
+# The stub source comes from stdin, so clang would search the current
+# directory for quoted includes; run from an empty one.
+cd "${work}"
+
+failures=0
+
+# check <label> <source line> <clang flags...>
+check() {
+    local label=$1 source=$2 output
+    shift 2
+    if ! output=$(printf '%s\n' "${source}" | xcrun clang -x objective-c \
+        -fsyntax-only -fobjc-arc -F "${framework_dir}" "$@" - 2>&1)
+    then
+        echo "FAIL ${label}: $(printf '%s\n' "${output}" | grep -m 1 'error:' || printf '%s' "${output}" | head -n 1)"
+        failures=$((failures + 1))
+    fi
+}
+
+for header in "${framework}"/Headers/*.h
+do
+    header=$(basename "${header}")
+    check "${header}" "#import <${framework_name}/${header}>" -fno-modules
+done
+
+check "@import ${framework_name}" "@import ${framework_name};" \
+    -fmodules -fmodules-cache-path="${work}/ModuleCache"
+
+if [ "${failures}" -ne 0 ]
+then
+    echo "${failures} check(s) failed: ${framework} needs search paths an app linking it won't have." >&2
+    exit 1
+fi
+
+echo "Every public header of ${framework_name}.framework compiles with only -F ${framework_dir}."
