@@ -42,6 +42,16 @@ rm -f "$stamp"
 
 cd "$submodule"
 
+# --- Explicit production build configuration ---------------------------------
+#
+# GitX's supported build contract is a static, arm64-only, macOS 13+ libgit2
+# built with pthreads, SecureTransport HTTPS and libssh2 SSH. Everything is
+# specified explicitly; the obsolete `BUILD_CLAR` / `THREADSAFE` options are
+# gone (replaced by `BUILD_TESTS` / `USE_THREADS`). Because these arguments
+# live in this script, changing them changes the build key above.
+LIBGIT2_ARCH="arm64"
+LIBGIT2_DEPLOYMENT_TARGET="13.0"
+
 if [ -d "build" ]; then
   rm -rf "build"
 fi
@@ -67,9 +77,14 @@ PATH="$ARCH_PREFIX/bin:$PATH"
 cmake --version
 cmake -DBUILD_SHARED_LIBS:BOOL=OFF \
   -DBUILD_TESTS:BOOL=OFF \
-  -DTHREADSAFE:BOOL=ON \
+  -DBUILD_CLI:BOOL=OFF \
+  -DBUILD_EXAMPLES:BOOL=OFF \
+  -DUSE_THREADS:BOOL=ON \
   -DUSE_SSH=libssh2 \
+  -DUSE_HTTPS=SecureTransport \
   -DUSE_GSSAPI:BOOL=OFF \
+  -DCMAKE_OSX_ARCHITECTURES="$LIBGIT2_ARCH" \
+  -DCMAKE_OSX_DEPLOYMENT_TARGET="$LIBGIT2_DEPLOYMENT_TARGET" \
   -DCMAKE_POLICY_VERSION_MINIMUM=3.5 \
   ..
 cmake --build .

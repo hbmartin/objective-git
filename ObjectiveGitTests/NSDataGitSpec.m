@@ -12,6 +12,11 @@
 
 #import "QuickSpec+GTFixtures.h"
 
+// This spec constructs libgit2 buffers directly to exercise `+git_dataWithBuffer:`.
+// `git_buf_set` / `git_buf_free` / `GIT_BUF_INIT_CONST` moved to the deprecated
+// header in libgit2 1.x; import it narrowly here to build test fixtures.
+#import "git2/deprecated.h"
+
 QuickSpecBegin(NSDataGit)
 
 const void *testData = "hello world";

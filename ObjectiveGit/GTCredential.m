@@ -102,6 +102,10 @@ int GTCredentialAcquireCallback(git_credential **cred, const char *url, const ch
 	NSCParameterAssert(cred != NULL);
 	NSCParameterAssert(payload != NULL);
 
+	// Ensure the output is cleared before any early/failure return so libgit2
+	// never observes an uninitialized credential pointer.
+	*cred = NULL;
+
 	GTCredentialAcquireCallbackInfo *info = payload;
 	GTCredentialProvider *provider = info->credProvider;
 

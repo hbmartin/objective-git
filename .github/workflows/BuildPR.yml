@@ -15,9 +15,6 @@ jobs:
       matrix:
         include:
           - xcode: 26.3
-            os: macos-15-intel
-            abi: x86_64
-          - xcode: 26.3
             os: macos-26
             abi: arm64
     steps:
@@ -78,5 +75,22 @@ jobs:
           name: UnitTestResults-${{ matrix.abi }}.xcresult
           path: UnitTestResults-${{ matrix.abi }}.xcresult
           retention-days: ${{ github.event_name == 'pull_request' && 7 || 90 }}
+      - name: Test credential & security cases under ASan/UBSan
+        run: |
+          xcodebuild -workspace ObjectiveGitFramework.xcworkspace \
+            -scheme "ObjectiveGit Mac" \
+            -enableAddressSanitizer YES \
+            -enableUndefinedBehaviorSanitizer YES \
+            -only-testing:ObjectiveGit-MacTests/GTCredentialSpec \
+            -only-testing:ObjectiveGit-MacTests/GTCredentialSecuritySpec \
+            test ARCHS="${{ matrix.abi }}"
+      - name: Test credential & security cases under ThreadSanitizer
+        run: |
+          xcodebuild -workspace ObjectiveGitFramework.xcworkspace \
+            -scheme "ObjectiveGit Mac" \
+            -enableThreadSanitizer YES \
+            -only-testing:ObjectiveGit-MacTests/GTCredentialSpec \
+            -only-testing:ObjectiveGit-MacTests/GTCredentialSecuritySpec \
+            test ARCHS="${{ matrix.abi }}"
       - name: Archive project
         run: make archive ARCH=${{ matrix.abi }}

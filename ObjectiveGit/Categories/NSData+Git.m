@@ -8,6 +8,8 @@
 #import "git2/blob.h"
 #import "git2/errors.h"
 
+#include <string.h>
+
 @implementation NSData (Git)
 
 + (NSData *)git_dataWithOid:(git_oid *)oid {
@@ -33,9 +35,17 @@
 + (instancetype)git_dataWithBuffer:(git_buf *)buffer {
 	NSCParameterAssert(buffer != NULL);
 
-	if (buffer->size == 0) return [self data];
+	if (buffer->size == 0) {
+		git_buf_dispose(buffer);
+		*buffer = (git_buf)GIT_BUF_INIT;
+		return [self data];
+	}
 
-	NSData *data = [self dataWithBytesNoCopy:buffer->ptr length:buffer->size freeWhenDone:YES];
+	// Copy the bytes out of the libgit2-owned buffer, then dispose of it using
+	// the current public API and reset it to the empty state. (The historical
+	// `git_buf_grow` + no-copy ownership transfer was removed in libgit2 1.x.)
+	NSData *data = [self dataWithBytes:buffer->ptr length:buffer->size];
+	git_buf_dispose(buffer);
 	*buffer = (git_buf)GIT_BUF_INIT;
 
 	return data;
