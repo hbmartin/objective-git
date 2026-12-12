@@ -8,18 +8,22 @@ source "${SCRIPT_DIR}/ios_build_functions.sh"
 
 function setup ()
 {
+    LIBRARY_NAME="OpenSSL"
+    BUILD_KEY=$(ios_build_key External/openssl) || BUILD_KEY=''
+
     # update_libssh2_ios links the per-slice libssl.a/libcrypto.a, so the
     # xcframeworks alone are not enough to skip a rebuild after a partial
     # clean.
-    if [ -d "${INSTALL_PATH}/libssl.xcframework" -a \
-       -d "${INSTALL_PATH}/libcrypto.xcframework" -a \
-       -d "${INSTALL_PATH}/include/openssl" ] && slice_libraries_exist libssl.a libcrypto.a
+    if [ -d "${INSTALL_PATH}/libssl.xcframework" ] && \
+       [ -d "${INSTALL_PATH}/libcrypto.xcframework" ] && \
+       [ -d "${INSTALL_PATH}/include/openssl" ] && \
+       ios_build_is_current "${LIBRARY_NAME}" "${BUILD_KEY}" libssl.a libcrypto.a
     then
         echo "No update needed."
         exit 0
     fi
 
-    LIBRARY_NAME="OpenSSL"
+    rm -f "${INSTALL_PATH}/${LIBRARY_NAME}.stamp"
 }
 
 function build_ssl ()
@@ -54,6 +58,7 @@ function create_xcframeworks ()
 
     create_xcframework libcrypto "${BUILT_CRYPTO_PATHS[@]}"
     create_xcframework libssl "${BUILT_SSL_PATHS[@]}"
+    ios_build_record "${LIBRARY_NAME}" "${BUILD_KEY}"
 
     echo "Building done."
 }

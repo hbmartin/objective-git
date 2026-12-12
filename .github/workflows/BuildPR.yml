@@ -83,7 +83,7 @@ jobs:
             -enableUndefinedBehaviorSanitizer YES \
             -only-testing:ObjectiveGit-MacTests/GTCredentialSpec \
             -only-testing:ObjectiveGit-MacTests/GTCredentialSecuritySpec \
-            test ARCHS="${{ matrix.abi }}"
+            test ARCHS="${{ matrix.abi }}" MACOSX_DEPLOYMENT_TARGET=13.0
       - name: Test credential & security cases under ThreadSanitizer
         run: |
           xcodebuild -workspace ObjectiveGitFramework.xcworkspace \
@@ -91,6 +91,6 @@ jobs:
             -enableThreadSanitizer YES \
             -only-testing:ObjectiveGit-MacTests/GTCredentialSpec \
             -only-testing:ObjectiveGit-MacTests/GTCredentialSecuritySpec \
-            test ARCHS="${{ matrix.abi }}"
+            test ARCHS="${{ matrix.abi }}" MACOSX_DEPLOYMENT_TARGET=13.0
       - name: Archive project
         run: make archive ARCH=${{ matrix.abi }}

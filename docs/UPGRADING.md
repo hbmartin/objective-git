@@ -17,7 +17,7 @@ At a glance:
 | Architectures | x86_64 + arm64 | arm64 only |
 | iOS dependencies | fat static libraries | XCFrameworks (device + simulator slices) |
 | libgit2 init failure | silently ignored | logged, then `abort()` |
-| Deployment targets | iOS 12.0 / macOS 13.0 | unchanged |
+| Deployment targets | iOS 12.0 / macOS 13.0 | iOS 15.0 / macOS 13.0 |
 
 ## 1. Platform and packaging changes
 
@@ -35,6 +35,13 @@ All targets now build exclusively for arm64 (`VALID_ARCHS = arm64`, with
 If your app still ships a universal (x86_64 + arm64) binary, you will need
 to either drop the Intel slice or stay on the previous fork for that
 configuration.
+
+### iOS 15.0 minimum
+
+The iOS framework and its prebuilt dependencies now target iOS 15.0 (was
+12.0), the oldest version Xcode 27 can build for. Apps that still support
+iOS 12–14 need to stay on an older release. The macOS minimum is unchanged
+at 13.0.
 
 ### iOS dependencies are XCFrameworks
 
@@ -113,15 +120,17 @@ non-nil.
 libgit2 renamed `git_cred` to `git_credential` and `git_credtype_t` to
 `git_credential_t`. Accordingly:
 
-- `-[GTCredential git_cred]` is renamed to `-[GTCredential git_credential]`
-  and returns `git_credential *`.
+- `-[GTCredential git_cred]` now returns `git_credential *`. It is deprecated
+  in favour of `-[GTCredential git_credential]`, which returns the same
+  handle, but keeps working.
 - `GTCredentialAcquireCallback` takes `git_credential **`.
 - The `GTCredentialType` enum cases keep their names and raw values; only
   the underlying constants changed (`GIT_CREDTYPE_*` → `GIT_CREDENTIAL_*`).
 
 Code that only uses the `GTCredential` / `GTCredentialProvider` Objective-C
-API needs no changes; only code touching the raw handle must switch to the
-`git_credential` type and selector.
+API needs no changes; code touching the raw handle must rename the
+`git_cred` type to `git_credential`, and should move to the
+`-git_credential` selector to silence the deprecation warning.
 
 ### Smaller signature changes
 
@@ -134,14 +143,19 @@ API needs no changes; only code touching the raw handle must switch to the
   receiver's storage and must never be passed to `git_buf_dispose()`.
   `+[NSData git_dataWithBuffer:]` now copies the buffer's contents and
   disposes/resets the source buffer for you.
-- `GIT_TRANSPORTFLAGS_NONE` was removed from libgit2's public headers, and
-  with it `GTTransportFlags`, `GTTransportFlagsNone` and the
-  `GTRepositoryCloneOptionsTransportFlags` clone option. The only value it
-  ever had was "none", so delete the option from your clone options
-  dictionary.
-- `GTRepositoryInitWithoutDotGit` is deprecated and has no effect: libgit2
-  2.0 dropped `GIT_REPOSITORY_INIT_NO_DOTGIT_DIR`, and the same behavior is
-  now implied when a separate working directory path is set.
+- `GTTransportFlags`, `GTTransportFlagsNone` and the
+  `GTRepositoryCloneOptionsTransportFlags` clone option are deprecated:
+  libgit2 removed transport flags (`GIT_TRANSPORTFLAGS_NONE` is gone from its
+  headers), and the option was already ignored. They still compile; delete
+  the option from your clone options dictionary to silence the warning.
+- Repository initialization keeps its old layout rules even though libgit2
+  2.0 changed them. With `GTRepositoryInitOptionsWorkingDirectoryPath` set,
+  the git directory is still created at `<fileURL>/.git` (bare libgit2 2.0
+  would use `<fileURL>` itself), and `GTRepositoryInitWithoutDotGit` still
+  opts out of the `.git` suffix. libgit2 2.0 removed the underlying
+  `GIT_REPOSITORY_INIT_NO_DOTGIT_DIR` flag, so ObjectiveGit implements it
+  itself; as before, a non-bare repository with that flag but no working
+  directory fails to initialize.
 
 ## 3. Runtime behavior changes
 
@@ -222,9 +236,20 @@ release binary:
   cached; the macOS cache key covers the libgit2 submodule revision, its
   working-tree state, the host architecture and the build script, so stale
   artifacts from the previous fork are rebuilt automatically.
+- The iOS OpenSSL, libssh2 and libgit2 builds are cached the same way, in
+  `External/build/<library>.stamp`. Each key covers the library's submodule
+  revision and working-tree state, the build scripts, the slices, the
+  deployment target, the iOS SDK and the Xcode build, plus the recorded
+  build of the libraries it links, so rebuilding OpenSSL also rebuilds
+  libssh2 and libgit2. The first run after upgrading rebuilds all three.
 - The macOS static libgit2 is built with pthreads, SecureTransport HTTPS,
   and libssh2 SSH (`-DUSE_SSH=libssh2`); Homebrew `libssh2` is required on
   the host.
+- On Xcode 27, run the tests with `make test` (or pass
+  `MACOSX_DEPLOYMENT_TARGET=13.0` to `xcodebuild`). The test dependencies
+  Nimble, Quick and ZipArchive still declare macOS 10.15, below Xcode 27's
+  12.0 minimum, so running the tests from the Xcode IDE fails until they
+  publish releases with a newer target.
 - The test-fixture archive (`ObjectiveGitTests/fixtures/fixtures.zip`) no
   longer contains symlinks that point outside the archive; keep it that way
   if you modify it, or the upgraded SSZipArchive used by the test suite will

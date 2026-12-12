@@ -56,6 +56,18 @@
 
 NS_ASSUME_NONNULL_BEGIN
 
+/// Transport flags for +cloneFromURL:toWorkingDirectory:options:error:transferProgressBlock:.
+///
+/// libgit2 no longer has transport flags, so the only value is "none". Kept so
+/// code written against older releases still compiles.
+typedef NS_OPTIONS(NSInteger, GTTransportFlags) {
+	GTTransportFlagsNone = 0
+} __deprecated_msg("libgit2 has no transport flags; remove GTRepositoryCloneOptionsTransportFlags from your clone options.");
+
+/// An `NSNumber` wrapped `GTTransportFlags`. Ignored: libgit2 has no transport
+/// flags.
+extern NSString * const GTRepositoryCloneOptionsTransportFlags __deprecated_msg("libgit2 has no transport flags; this option is ignored.");
+
 /// An `NSNumber` wrapped `BOOL`, if YES, create a bare clone.
 /// Default value is `NO`.
 extern NSString * const GTRepositoryCloneOptionsBare;
@@ -94,13 +106,15 @@ typedef NS_OPTIONS(NSInteger, GTRepositoryOpenFlags) {
 typedef NS_OPTIONS(NSInteger, GTRepositoryInitFlags) {
 	GTRepositoryInitBare = GIT_REPOSITORY_INIT_BARE,
 	GTRepositoryInitWithoutReinitializing = GIT_REPOSITORY_INIT_NO_REINIT,
-	// In libgit2 1.9.7 this was a real bit (GIT_REPOSITORY_INIT_NO_DOTGIT_DIR,
-	// (1u << 2)) that stopped ".git" being appended to the given path.
-	// libgit2 2.0 dropped the flag entirely (`#define ... 0` in
-	// deprecated.h); the same effect is now implied whenever `workdir_path`
-	// is set on the init options. Nothing in GitX or this repo uses this
-	// flag, so it's kept only for source compatibility.
-	GTRepositoryInitWithoutDotGit __attribute__((deprecated("No longer has any effect since libgit2 2.0; set workdir_path on the init options instead."))) = 0,
+	/// Use the given URL as the git directory instead of appending ".git" to
+	/// it. Only meaningful together with
+	/// `GTRepositoryInitOptionsWorkingDirectoryPath` (or for bare
+	/// repositories); a non-bare repository with neither fails to initialize.
+	///
+	/// This was GIT_REPOSITORY_INIT_NO_DOTGIT_DIR, which libgit2 2.0 removed.
+	/// ObjectiveGit keeps the old bit value and implements the old behavior
+	/// itself; the bit is never passed to libgit2.
+	GTRepositoryInitWithoutDotGit = (1 << 2),
 	GTRepositoryInitCreatingRepositoryDirectory = GIT_REPOSITORY_INIT_MKDIR,
 	GTRepositoryInitCreatingIntermediateDirectories = GIT_REPOSITORY_INIT_MKPATH,
 	GTRepositoryInitWithExternalTemplate = GIT_REPOSITORY_INIT_EXTERNAL_TEMPLATE,
@@ -117,6 +131,9 @@ extern NSString * const GTRepositoryInitOptionsMode;
 
 /// An `NSString` to the working directory that should be used. If this is a
 /// relative path, it will be resolved against the repository path.
+///
+/// The git directory is still created at `<fileURL>/.git` unless
+/// `GTRepositoryInitWithoutDotGit` is set, as with libgit2 before 2.0.
 extern NSString * const GTRepositoryInitOptionsWorkingDirectoryPath;
 
 /// An `NSString` of the Git description to use for the new repository.

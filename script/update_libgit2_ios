@@ -8,13 +8,63 @@ source "${SCRIPT_DIR}/ios_build_functions.sh"
 
 function setup ()
 {
-    if [ "${INSTALL_PATH}/libgit2.xcframework" -nt "${ROOT_PATH}/External/libgit2" ]
+    LIBRARY_NAME="libgit2"
+    BUILD_KEY=$(ios_build_key External/libgit2 libssh2) || BUILD_KEY=''
+
+    if [ -d "${INSTALL_PATH}/libgit2.xcframework" ] && \
+       ios_build_is_current "${LIBRARY_NAME}" "${BUILD_KEY}" libgit2.a
     then
         echo "No update needed."
         exit 0
     fi
 
-    LIBRARY_NAME="libgit2"
+    rm -f "${INSTALL_PATH}/${LIBRARY_NAME}.stamp"
+}
+
+# check_slice_dependencies <cmake-cache>
+# Fails the build unless libgit2 was configured against this slice's own
+# libssh2 (and the OpenSSL it pulls in). pkg-config and CMake both fall back
+# to the host's libraries (e.g. Homebrew's macOS libssh2) when the slice's are
+# missing, which links the wrong library and silently drops in-memory SSH key
+# support, so check what CMake actually resolved.
+function check_slice_dependencies ()
+{
+    local cache=$1
+    local line name path
+
+    path=$(sed -n 's/^ssh2_RESOLVED:FILEPATH=//p' "${cache}")
+    case "${path}" in
+        "${ARCH_INSTALL_PATH}"/*)
+            ;;
+        *)
+            echo "error: libgit2 for ${SDKNAME} ${ARCH} did not resolve libssh2 from ${ARCH_INSTALL_PATH}." >&2
+            grep -E '^(ssh2_RESOLVED|LIBSSH2_LIBRARY)' "${cache}" >&2 || true
+            echo "See ${LOG}" >&2
+            exit 1
+            ;;
+    esac
+
+    while IFS= read -r line
+    do
+        name="${line%%:*}"
+        path="${line#*=}"
+        case "${path}" in
+            "${ARCH_INSTALL_PATH}"/*|"${SDKROOT}"/*)
+                ;;
+            *)
+                echo "error: libgit2 for ${SDKNAME} ${ARCH} resolved ${name} outside the slice and SDK: ${path}" >&2
+                echo "See ${LOG}" >&2
+                exit 1
+                ;;
+        esac
+    done < <(grep '^[A-Za-z0-9_+-]*_RESOLVED:FILEPATH=' "${cache}")
+
+    if ! grep -qx 'HAVE_LIBSSH2_MEMORY_CREDENTIALS:INTERNAL=1' "${cache}"
+    then
+        echo "error: libssh2 for ${SDKNAME} ${ARCH} lacks in-memory key support (libssh2_userauth_publickey_frommemory)." >&2
+        echo "See ${LOG}" >&2
+        exit 1
+    fi
 }
 
 function build_libgit2 ()
@@ -32,11 +82,11 @@ function build_libgit2 ()
     # We only want to discover our static library
     export PKG_CONFIG="${SCRIPT_DIR}"/pkg-config-static
 
-    # Limit pkg-config to what we're currently expecting it to use
-    # PKG_CONFIG_PATH="${INSTALL_PATH}/lib/pkgconfig/"
-    # LDFLAGS="-L $(xcrun --sdk iphoneos --show-sdk-path)/usr/lib"
-    # export PKG_CONFIG_PATH
-    # export LDFLAGS
+    # Only let pkg-config see this slice's libssh2/OpenSSL. PKG_CONFIG_LIBDIR
+    # replaces pkg-config's built-in search path, which for a Homebrew
+    # pkg-config includes Homebrew's macOS libraries.
+    export PKG_CONFIG_LIBDIR="${ARCH_INSTALL_PATH}/lib/pkgconfig"
+    unset PKG_CONFIG_PATH
 
     cmake \
         -DCMAKE_C_COMPILER_WORKS:BOOL=ON \
@@ -57,6 +107,7 @@ function build_libgit2 ()
         -DCMAKE_OSX_ARCHITECTURES:STRING="${ARCH}" \
         -DCMAKE_OSX_DEPLOYMENT_TARGET:STRING="${IPHONEOS_DEPLOYMENT_TARGET}" \
         "${ROOT_PATH}/External/libgit2" >> "${LOG}" 2>&1
+    check_slice_dependencies "${ARCH_INSTALL_PATH}/libgit2/CMakeCache.txt"
     cmake --build . --target install >> "${LOG}" 2>&1
     popd > /dev/null
 
@@ -69,8 +120,16 @@ function create_xcframeworks ()
     echo "Creating libgit2.xcframework..."
 
     create_xcframework libgit2 "${BUILT_LIB_PATHS[@]}"
+    ios_build_record "${LIBRARY_NAME}" "${BUILD_KEY}"
 
     echo "Building done."
 }
+
+# libgit2 links each slice's libssh2, which links its OpenSSL. Bring both up
+# to date first (each is a quick no-op when current): the slice prefixes are
+# named after the SDK version, so after an Xcode update they start out empty
+# even though the xcframeworks from the previous SDK are still there.
+"${SCRIPT_DIR}/update_libssl_ios"
+"${SCRIPT_DIR}/update_libssh2_ios"
 
 build_all_slices setup build_libgit2 create_xcframeworks

@@ -54,6 +54,77 @@ describe(@"+initializeEmptyRepositoryAtFileURL:bare:error:", ^{
 	});
 });
 
+describe(@"+initializeEmptyRepositoryAtFileURL:options:error: git directory placement", ^{
+	// Temp paths go through the /var -> /private/var symlink, and libgit2
+	// reports resolved paths, so compare resolved paths on both sides.
+	NSString *(^resolvedPath)(NSURL *) = ^(NSURL *URL) {
+		return URL.URLByResolvingSymlinksInPath.path;
+	};
+
+	__block NSURL *baseURL;
+
+	beforeEach(^{
+		baseURL = QuickSpec.current.tempDirectoryFileURL;
+	});
+
+	it(@"should create <path>/.git when a working directory is given", ^{
+		NSURL *repoURL = [baseURL URLByAppendingPathComponent:@"separate-workdir"];
+		NSURL *workdirURL = [baseURL URLByAppendingPathComponent:@"separate-workdir-checkout"];
+
+		NSError *error = nil;
+		GTRepository *repo = [GTRepository initializeEmptyRepositoryAtFileURL:repoURL options:@{ GTRepositoryInitOptionsWorkingDirectoryPath: workdirURL.path } error:&error];
+		expect(repo).notTo(beNil());
+		expect(error).to(beNil());
+
+		expect(resolvedPath(repo.gitDirectoryURL)).to(equal(resolvedPath([repoURL URLByAppendingPathComponent:@".git"])));
+		expect(resolvedPath(repo.fileURL)).to(equal(resolvedPath(workdirURL)));
+	});
+
+	it(@"should use <path> itself as the git directory with GTRepositoryInitWithoutDotGit", ^{
+		NSURL *repoURL = [baseURL URLByAppendingPathComponent:@"no-dotgit"];
+		NSURL *workdirURL = [baseURL URLByAppendingPathComponent:@"no-dotgit-checkout"];
+		NSDictionary *options = @{
+			GTRepositoryInitOptionsFlags: @(GTRepositoryInitWithoutDotGit | GTRepositoryInitCreatingIntermediateDirectories),
+			GTRepositoryInitOptionsWorkingDirectoryPath: workdirURL.path,
+		};
+
+		NSError *error = nil;
+		GTRepository *repo = [GTRepository initializeEmptyRepositoryAtFileURL:repoURL options:options error:&error];
+		expect(repo).notTo(beNil());
+		expect(error).to(beNil());
+
+		expect(resolvedPath(repo.gitDirectoryURL)).to(equal(resolvedPath(repoURL)));
+		expect(resolvedPath(repo.fileURL)).to(equal(resolvedPath(workdirURL)));
+	});
+
+	it(@"should fail with GTRepositoryInitWithoutDotGit but no working directory", ^{
+		NSURL *repoURL = [baseURL URLByAppendingPathComponent:@"no-dotgit-no-workdir"];
+		NSDictionary *options = @{
+			GTRepositoryInitOptionsFlags: @(GTRepositoryInitWithoutDotGit | GTRepositoryInitCreatingIntermediateDirectories),
+		};
+
+		NSError *error = nil;
+		GTRepository *repo = [GTRepository initializeEmptyRepositoryAtFileURL:repoURL options:options error:&error];
+		expect(repo).to(beNil());
+		expect(error).notTo(beNil());
+		expect(@([NSFileManager.defaultManager fileExistsAtPath:repoURL.path])).to(beFalsy());
+	});
+
+	it(@"should accept GTRepositoryInitWithoutDotGit for bare repositories", ^{
+		NSURL *repoURL = [baseURL URLByAppendingPathComponent:@"bare-no-dotgit"];
+		NSDictionary *options = @{
+			GTRepositoryInitOptionsFlags: @(GTRepositoryInitBare | GTRepositoryInitWithoutDotGit | GTRepositoryInitCreatingIntermediateDirectories),
+		};
+
+		NSError *error = nil;
+		GTRepository *repo = [GTRepository initializeEmptyRepositoryAtFileURL:repoURL options:options error:&error];
+		expect(repo).notTo(beNil());
+		expect(error).to(beNil());
+		expect(@(repo.bare)).to(beTruthy());
+		expect(resolvedPath(repo.gitDirectoryURL)).to(equal(resolvedPath(repoURL)));
+	});
+});
+
 describe(@"+repositoryWithURL:error:", ^{
 	it(@"should fail to initialize non-existent repos", ^{
 		NSError *error = nil;
@@ -115,6 +186,23 @@ describe(@"+cloneFromURL:toWorkingDirectory:options:error:transferProgressBlock:
 			expect(error).to(beNil());
 			expect(head.targetOID.SHA).to(equal(@"36060c58702ed4c2a40832c51758d5344201d89a"));
 			expect(@(head.referenceType)).to(equal(@(GTReferenceTypeDirect)));
+		});
+
+		it(@"should ignore the deprecated transport flags option", ^{
+			NSError *error = nil;
+
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
+			NSDictionary *cloneOptions = @{
+										   GTRepositoryCloneOptionsCloneLocal: @YES,
+										   GTRepositoryCloneOptionsTransportFlags: @(GTTransportFlagsNone),
+										   };
+#pragma clang diagnostic pop
+
+			repository = [GTRepository cloneFromURL:originURL toWorkingDirectory:workdirURL options:cloneOptions error:&error transferProgressBlock:nil];
+			expect(repository).notTo(beNil());
+			expect(error).to(beNil());
+			expect(@(repository.isBare)).to(beFalsy());
 		});
 
 		it(@"should handle bare clones", ^{

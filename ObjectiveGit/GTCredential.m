@@ -96,6 +96,13 @@ typedef GTCredential *(^GTCredentialProviderBlock)(GTCredentialType allowedTypes
 	return self;
 }
 
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-implementations"
+- (git_credential *)git_cred {
+	return self.git_credential;
+}
+#pragma clang diagnostic pop
+
 @end
 
 int GTCredentialAcquireCallback(git_credential **cred, const char *url, const char *username_from_url, unsigned int allowed_types, void *payload) {

@@ -58,7 +58,12 @@
 #import "EXTScope.h"
 
 #import "git2.h"
+#import "git2/sys/errors.h"
 
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
+NSString * const GTRepositoryCloneOptionsTransportFlags = @"GTRepositoryCloneOptionsTransportFlags";
+#pragma clang diagnostic pop
 NSString * const GTRepositoryCloneOptionsBare = @"GTRepositoryCloneOptionsBare";
 NSString * const GTRepositoryCloneOptionsPerformCheckout = @"GTRepositoryCloneOptionsPerformCheckout";
 NSString * const GTRepositoryCloneOptionsCheckoutOptions = @"GTRepositoryCloneOptionsCheckoutOptions";
@@ -132,9 +137,31 @@ typedef struct {
 
 	// This default mirrors git_repository_init().
 	NSNumber *flags = optionsDict[GTRepositoryInitOptionsFlags];
-	options.flags = (flags == nil ? GIT_REPOSITORY_INIT_MKPATH : (uint32_t)flags.unsignedIntegerValue);
+	uint32_t initFlags = (flags == nil ? GIT_REPOSITORY_INIT_MKPATH : (uint32_t)flags.unsignedIntegerValue);
+	BOOL withoutDotGit = (initFlags & GTRepositoryInitWithoutDotGit) != 0;
+	BOOL bare = (initFlags & GIT_REPOSITORY_INIT_BARE) != 0;
+	options.flags = initFlags & ~(uint32_t)GTRepositoryInitWithoutDotGit;
 
-	const char *path = localFileURL.path.fileSystemRepresentation;
+	// libgit2 2.0 removed GIT_REPOSITORY_INIT_NO_DOTGIT_DIR and stopped
+	// appending ".git" whenever a working directory is given. Reproduce the
+	// libgit2 1.9 rules here so callers keep getting the same layout:
+	// - a working directory without GTRepositoryInitWithoutDotGit still puts
+	//   the git directory at <path>/.git;
+	// - GTRepositoryInitWithoutDotGit without a working directory cannot pick
+	//   one for a non-bare repository, and fails as it used to.
+	NSString *repositoryPath = localFileURL.path;
+	BOOL hasDotGit = [repositoryPath.lastPathComponent isEqualToString:@".git"];
+	if (!bare && !hasDotGit) {
+		if (options.workdir_path != NULL && !withoutDotGit) {
+			repositoryPath = [repositoryPath stringByAppendingPathComponent:@".git"];
+		} else if (options.workdir_path == NULL && withoutDotGit) {
+			git_error_set_str(GIT_ERROR_REPOSITORY, "cannot pick working directory for non-bare repository that isn't a '.git' directory");
+			if (error != NULL) *error = [NSError git_errorFor:GIT_ERROR description:@"Failed to initialize empty repository at URL %@.", localFileURL];
+			return nil;
+		}
+	}
+
+	const char *path = repositoryPath.fileSystemRepresentation;
 	git_repository *repository = NULL;
 	int gitError = git_repository_init_ext(&repository, path, &options);
 	if (gitError != GIT_OK || repository == NULL) {
