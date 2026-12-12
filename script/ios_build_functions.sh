@@ -165,3 +165,71 @@ function create_xcframework ()
 
     /usr/bin/xcrun xcodebuild -create-xcframework "${args[@]}" -output "${output}"
 }
+
+# ios_build_key <submodule> [<dependency> ...]
+# Prints the inputs one library build depends on, mirroring build_key in
+# script/update_libgit2. The library is rebuilt whenever any of them change:
+# - the submodule's revision and working-tree changes,
+# - the calling script and the shared build helpers,
+# - the slices, deployment target, iOS SDK version and Xcode build,
+# - the recorded build of each dependency (External/build/<dependency>.stamp),
+#   so rebuilding OpenSSL forces libssh2 to rebuild, and libssh2 libgit2.
+# Fails (so callers rebuild) if any input cannot be read.
+function ios_build_key ()
+{
+    local submodule="${ROOT_PATH}/$1"
+    shift
+    local sdk_version dependency stamp stamp_hash
+
+    git -C "${submodule}" rev-parse HEAD || return 1
+    git -C "${submodule}" status --porcelain --untracked-files=all \
+        -- . ':(exclude)build' || return 1
+    git hash-object \
+        "${SCRIPT_DIR}/$(basename "$0")" \
+        "${SCRIPT_DIR}/ios_build_functions.sh" \
+        "${SCRIPT_DIR}/xcode_functions.sh" || return 1
+
+    sdk_version=$(ios_sdk_version)
+    [ -n "${sdk_version}" ] || return 1
+    echo "slices=${IOS_SLICES}"
+    echo "deployment-target=${IPHONEOS_DEPLOYMENT_TARGET}"
+    echo "sdk=${sdk_version}"
+    /usr/bin/xcodebuild -version || return 1
+
+    for dependency in "$@"
+    do
+        stamp="${INSTALL_PATH}/${dependency}.stamp"
+        [ -f "${stamp}" ] || return 1
+        stamp_hash=$(git hash-object "${stamp}") || return 1
+        echo "${dependency}=${stamp_hash}"
+    done
+}
+
+# ios_build_is_current <name> <key> <library> [<library> ...]
+# Succeeds when <name>'s recorded build stamp matches <key> and every slice
+# still has the named static libraries. Callers check their own xcframeworks.
+function ios_build_is_current ()
+{
+    local name=$1
+    local key=$2
+    shift 2
+    local stamp="${INSTALL_PATH}/${name}.stamp"
+
+    [ -n "${key}" ] && [ -f "${stamp}" ] && \
+        [ "${key}" = "$(cat "${stamp}")" ] && \
+        slice_libraries_exist "$@"
+}
+
+# ios_build_record <name> <key>
+# Records a finished build of <name>. Callers delete the stamp before
+# building, so an interrupted or failed build is never mistaken for current.
+function ios_build_record ()
+{
+    local name=$1
+    local key=$2
+
+    if [ -z "${key}" ] || ! printf '%s\n' "${key}" > "${INSTALL_PATH}/${name}.stamp"
+    then
+        echo "warning: could not record a ${name} build stamp; ${name} will be rebuilt next time." >&2
+    fi
+}

@@ -8,13 +8,17 @@ source "${SCRIPT_DIR}/ios_build_functions.sh"
 
 function setup ()
 {
-    if [ "${INSTALL_PATH}/libgit2.xcframework" -nt "${ROOT_PATH}/External/libgit2" ]
+    LIBRARY_NAME="libgit2"
+    BUILD_KEY=$(ios_build_key External/libgit2 libssh2) || BUILD_KEY=''
+
+    if [ -d "${INSTALL_PATH}/libgit2.xcframework" ] && \
+       ios_build_is_current "${LIBRARY_NAME}" "${BUILD_KEY}" libgit2.a
     then
         echo "No update needed."
         exit 0
     fi
 
-    LIBRARY_NAME="libgit2"
+    rm -f "${INSTALL_PATH}/${LIBRARY_NAME}.stamp"
 }
 
 function build_libgit2 ()
@@ -69,6 +73,7 @@ function create_xcframeworks ()
     echo "Creating libgit2.xcframework..."
 
     create_xcframework libgit2 "${BUILT_LIB_PATHS[@]}"
+    ios_build_record "${LIBRARY_NAME}" "${BUILD_KEY}"
 
     echo "Building done."
 }

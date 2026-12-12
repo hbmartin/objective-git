@@ -236,6 +236,12 @@ release binary:
   cached; the macOS cache key covers the libgit2 submodule revision, its
   working-tree state, the host architecture and the build script, so stale
   artifacts from the previous fork are rebuilt automatically.
+- The iOS OpenSSL, libssh2 and libgit2 builds are cached the same way, in
+  `External/build/<library>.stamp`. Each key covers the library's submodule
+  revision and working-tree state, the build scripts, the slices, the
+  deployment target, the iOS SDK and the Xcode build, plus the recorded
+  build of the libraries it links, so rebuilding OpenSSL also rebuilds
+  libssh2 and libgit2. The first run after upgrading rebuilds all three.
 - The macOS static libgit2 is built with pthreads, SecureTransport HTTPS,
   and libssh2 SSH (`-DUSE_SSH=libssh2`); Homebrew `libssh2` is required on
   the host.
