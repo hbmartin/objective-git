@@ -61,13 +61,23 @@ Because XCFrameworks keep device and simulator slices separate:
 
 ### Public headers need only the framework search path
 
-The public headers import libgit2's headers relative to the framework
-(`#import "git2/oid.h"`), so an app that links the built framework compiles
-`#import <ObjectiveGit/ObjectiveGit.h>`, `@import ObjectiveGit` or any single
-header with nothing more than the framework search path. If you added
+The built framework's headers, its own and the libgit2 headers copied into
+it, include each other as framework headers (`#import
+<ObjectiveGit/git2/oid.h>`): a build phase rewrites their quoted includes in
+the built copies. So an app that links the macOS or iOS framework compiles
+`#import <ObjectiveGit/ObjectiveGit.h>`, `@import ObjectiveGit`, Swift's
+`import ObjectiveGit` or any single header with nothing more than the
+framework search path, and without tripping
+`-Wquoted-include-in-framework-header` (`CLANG_WARN_QUOTED_INCLUDE_IN_FRAMEWORK_HEADER`),
+even with libgit2's include folder on the header search path. If you added
 `ObjectiveGit.framework/Headers` to your header search paths to work around
-`'git2/...' file not found` errors, you can remove it. `make check-headers`
-checks this against a fresh build.
+`'git2/...' file not found` errors, you can remove it. The source headers
+keep their quoted includes, which resolve from the project's own search
+paths.
+
+`make check-headers` checks this against a fresh macOS build, and
+`make check-headers-ios` against fresh iOS device and simulator builds,
+with the quoted-include warning as an error.
 
 ## 2. Compile-time API changes
 
