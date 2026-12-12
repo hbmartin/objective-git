@@ -117,6 +117,23 @@ describe(@"+cloneFromURL:toWorkingDirectory:options:error:transferProgressBlock:
 			expect(@(head.referenceType)).to(equal(@(GTReferenceTypeDirect)));
 		});
 
+		it(@"should ignore the deprecated transport flags option", ^{
+			NSError *error = nil;
+
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
+			NSDictionary *cloneOptions = @{
+										   GTRepositoryCloneOptionsCloneLocal: @YES,
+										   GTRepositoryCloneOptionsTransportFlags: @(GTTransportFlagsNone),
+										   };
+#pragma clang diagnostic pop
+
+			repository = [GTRepository cloneFromURL:originURL toWorkingDirectory:workdirURL options:cloneOptions error:&error transferProgressBlock:nil];
+			expect(repository).notTo(beNil());
+			expect(error).to(beNil());
+			expect(@(repository.isBare)).to(beFalsy());
+		});
+
 		it(@"should handle bare clones", ^{
 			NSError *error = nil;
 			GTCheckoutOptions *checkoutOptions = [GTCheckoutOptions checkoutOptionsWithStrategy:GTCheckoutStrategySafe];

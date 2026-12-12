@@ -56,6 +56,18 @@
 
 NS_ASSUME_NONNULL_BEGIN
 
+/// Transport flags for +cloneFromURL:toWorkingDirectory:options:error:transferProgressBlock:.
+///
+/// libgit2 no longer has transport flags, so the only value is "none". Kept so
+/// code written against older releases still compiles.
+typedef NS_OPTIONS(NSInteger, GTTransportFlags) {
+	GTTransportFlagsNone = 0
+} __deprecated_msg("libgit2 has no transport flags; remove GTRepositoryCloneOptionsTransportFlags from your clone options.");
+
+/// An `NSNumber` wrapped `GTTransportFlags`. Ignored: libgit2 has no transport
+/// flags.
+extern NSString * const GTRepositoryCloneOptionsTransportFlags __deprecated_msg("libgit2 has no transport flags; this option is ignored.");
+
 /// An `NSNumber` wrapped `BOOL`, if YES, create a bare clone.
 /// Default value is `NO`.
 extern NSString * const GTRepositoryCloneOptionsBare;

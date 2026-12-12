@@ -27,6 +27,21 @@ describe(@"username / password credentials", ^{
 	});
 });
 
+describe(@"-git_cred", ^{
+	it(@"returns the same handle as -git_credential", ^{
+		GTCredential *cred = [GTCredential credentialWithUserName:@"user" password:@"secret" error:NULL];
+		expect(cred).notTo(beNil());
+
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
+		git_credential *legacy = cred.git_cred;
+#pragma clang diagnostic pop
+
+		expect([NSValue valueWithPointer:legacy]).notTo(equal([NSValue valueWithPointer:NULL]));
+		expect([NSValue valueWithPointer:legacy]).to(equal([NSValue valueWithPointer:cred.git_credential]));
+	});
+});
+
 describe(@"key-file credentials", ^{
 	it(@"creates a key-file credential (paths need not exist at creation time)", ^{
 		NSURL *publicKey = [NSURL fileURLWithPath:@"/tmp/objective-git-nonexistent.pub"];

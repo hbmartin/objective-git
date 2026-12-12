@@ -113,15 +113,17 @@ non-nil.
 libgit2 renamed `git_cred` to `git_credential` and `git_credtype_t` to
 `git_credential_t`. Accordingly:
 
-- `-[GTCredential git_cred]` is renamed to `-[GTCredential git_credential]`
-  and returns `git_credential *`.
+- `-[GTCredential git_cred]` now returns `git_credential *`. It is deprecated
+  in favour of `-[GTCredential git_credential]`, which returns the same
+  handle, but keeps working.
 - `GTCredentialAcquireCallback` takes `git_credential **`.
 - The `GTCredentialType` enum cases keep their names and raw values; only
   the underlying constants changed (`GIT_CREDTYPE_*` → `GIT_CREDENTIAL_*`).
 
 Code that only uses the `GTCredential` / `GTCredentialProvider` Objective-C
-API needs no changes; only code touching the raw handle must switch to the
-`git_credential` type and selector.
+API needs no changes; code touching the raw handle must rename the
+`git_cred` type to `git_credential`, and should move to the
+`-git_credential` selector to silence the deprecation warning.
 
 ### Smaller signature changes
 
@@ -134,11 +136,11 @@ API needs no changes; only code touching the raw handle must switch to the
   receiver's storage and must never be passed to `git_buf_dispose()`.
   `+[NSData git_dataWithBuffer:]` now copies the buffer's contents and
   disposes/resets the source buffer for you.
-- `GIT_TRANSPORTFLAGS_NONE` was removed from libgit2's public headers, and
-  with it `GTTransportFlags`, `GTTransportFlagsNone` and the
-  `GTRepositoryCloneOptionsTransportFlags` clone option. The only value it
-  ever had was "none", so delete the option from your clone options
-  dictionary.
+- `GTTransportFlags`, `GTTransportFlagsNone` and the
+  `GTRepositoryCloneOptionsTransportFlags` clone option are deprecated:
+  libgit2 removed transport flags (`GIT_TRANSPORTFLAGS_NONE` is gone from its
+  headers), and the option was already ignored. They still compile; delete
+  the option from your clone options dictionary to silence the warning.
 - `GTRepositoryInitWithoutDotGit` is deprecated and has no effect: libgit2
   2.0 dropped `GIT_REPOSITORY_INIT_NO_DOTGIT_DIR`, and the same behavior is
   now implied when a separate working directory path is set.

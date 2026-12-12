@@ -89,6 +89,10 @@ NS_ASSUME_NONNULL_BEGIN
 /// The underlying `git_credential` object.
 - (git_credential *)git_credential __attribute__((objc_returns_inner_pointer));
 
+/// The underlying `git_credential` object, under the name it had before
+/// libgit2 renamed `git_cred` to `git_credential`.
+- (git_credential *)git_cred __attribute__((objc_returns_inner_pointer)) __deprecated_msg("Use -git_credential instead.");
+
 @end
 
 NS_ASSUME_NONNULL_END
