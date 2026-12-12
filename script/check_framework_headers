@@ -2,8 +2,17 @@
 #
 # Compiles ObjectiveGit's public headers the way an app that links the built
 # framework sees them: with only the framework's folder on the framework
-# search path (-F) and no header search path into the framework. Each header
-# is imported on its own, then the whole framework through its module.
+# search path (-F), no header search path into the framework, and none of
+# the include-path variables (CPATH and the like) a shell may have set. It
+# compiles each header on its own, then the umbrella header with libgit2's
+# include folder on the header search path as the README's submodule setup
+# has it, then the whole framework through its module, from Objective-C and
+# from Swift. A quoted include in a framework header is an error
+# (-Werror=quoted-include-in-framework-header), as in an app that turns that
+# warning on and treats warnings as errors.
+#
+# The framework's platform (macOS, iOS or the iOS simulator) and minimum
+# version come from its Info.plist, so this checks a build for any of them.
 #
 # The project's own targets can't catch a header that only compiles with
 # extra search paths, because they already have those paths set.
@@ -20,6 +29,35 @@ fi
 framework_dir=$(cd "$(dirname "$1")" && pwd)
 framework_name=$(basename "$1" .framework)
 framework="${framework_dir}/${framework_name}.framework"
+libgit2_include="$(cd "$(dirname "$0")/.." && pwd)/External/libgit2/include"
+
+# macOS frameworks keep Info.plist in Resources, iOS ones at the top.
+info_plist="${framework}/Resources/Info.plist"
+[ -f "${info_plist}" ] || info_plist="${framework}/Info.plist"
+plist_value() {
+    /usr/libexec/PlistBuddy -c "Print :$1" "${info_plist}" 2>/dev/null
+}
+platform=$(plist_value CFBundleSupportedPlatforms:0 || true)
+minimum=$(plist_value MinimumOSVersion || plist_value LSMinimumSystemVersion || true)
+host_arch=$(uname -m)
+case "${platform}" in
+    MacOSX) sdk=macosx; target="${host_arch}-apple-macos${minimum}" ;;
+    iPhoneSimulator) sdk=iphonesimulator; target="${host_arch}-apple-ios${minimum}-simulator" ;;
+    iPhoneOS) sdk=iphoneos; target="arm64-apple-ios${minimum}" ;;
+    *)
+        echo "$0: can't tell which platform ${framework} is for from ${info_plist}" >&2
+        exit 2
+        ;;
+esac
+if [ -z "${minimum}" ]; then
+    echo "$0: ${info_plist} has no minimum OS version" >&2
+    exit 2
+fi
+sysroot=$(xcrun --sdk "${sdk}" --show-sdk-path)
+
+# Variables that add header search paths behind the command line's back.
+clean_env=(env -u CPATH -u C_INCLUDE_PATH -u OBJC_INCLUDE_PATH
+    -u CPLUS_INCLUDE_PATH -u OBJCPLUS_INCLUDE_PATH -u SDKROOT)
 
 work=$(mktemp -d)
 trap 'rm -rf "${work}"' EXIT
@@ -29,15 +67,21 @@ cd "${work}"
 
 failures=0
 
+fail() {
+    local label=$1 output=$2
+    echo "FAIL ${label}: $(printf '%s\n' "${output}" | grep -m 1 'error:' || printf '%s' "${output}" | head -n 1)"
+    failures=$((failures + 1))
+}
+
 # check <label> <source line> <clang flags...>
 check() {
     local label=$1 source=$2 output
     shift 2
-    if ! output=$(printf '%s\n' "${source}" | xcrun clang -x objective-c \
-        -fsyntax-only -fobjc-arc -F "${framework_dir}" "$@" - 2>&1)
+    if ! output=$(printf '%s\n' "${source}" | "${clean_env[@]}" xcrun --sdk "${sdk}" clang \
+        -x objective-c -fsyntax-only -fobjc-arc -target "${target}" -isysroot "${sysroot}" \
+        -Werror=quoted-include-in-framework-header -F "${framework_dir}" "$@" - 2>&1)
     then
-        echo "FAIL ${label}: $(printf '%s\n' "${output}" | grep -m 1 'error:' || printf '%s' "${output}" | head -n 1)"
-        failures=$((failures + 1))
+        fail "${label}" "${output}"
     fi
 }
 
@@ -47,13 +91,26 @@ do
     check "${header}" "#import <${framework_name}/${header}>" -fno-modules
 done
 
+if [ -d "${libgit2_include}" ]; then
+    check "${framework_name}.h with -I External/libgit2/include" \
+        "#import <${framework_name}/${framework_name}.h>" -fno-modules -I "${libgit2_include}"
+fi
+
 check "@import ${framework_name}" "@import ${framework_name};" \
     -fmodules -fmodules-cache-path="${work}/ModuleCache"
 
+printf 'import %s\n' "${framework_name}" > "${work}/check.swift"
+if ! output=$("${clean_env[@]}" xcrun --sdk "${sdk}" swiftc -typecheck -target "${target}" \
+    -sdk "${sysroot}" -F "${framework_dir}" -module-cache-path "${work}/SwiftModuleCache" \
+    "${work}/check.swift" 2>&1)
+then
+    fail "Swift import ${framework_name}" "${output}"
+fi
+
 if [ "${failures}" -ne 0 ]
 then
-    echo "${failures} check(s) failed: ${framework} needs search paths an app linking it won't have." >&2
+    echo "${failures} check(s) failed: ${framework} (${target}) needs search paths an app linking it won't have." >&2
     exit 1
 fi
 
-echo "Every public header of ${framework_name}.framework compiles with only -F ${framework_dir}."
+echo "Every public header of ${framework_name}.framework (${target}) compiles with only -F ${framework_dir}."

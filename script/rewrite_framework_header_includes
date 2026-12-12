@@ -1,0 +1,87 @@
+#!/bin/bash
+#
+# Rewrites the quoted includes in a built framework's headers to framework
+# includes: `#include "common.h"` in Headers/git2/oid.h becomes
+# `#include <ObjectiveGit/git2/common.h>`, and `#import "git2/oid.h"` in
+# Headers/GTOID.h becomes `#import <ObjectiveGit/git2/oid.h>`.
+#
+# The framework's own headers and the libgit2 headers copied into it quote
+# their includes, which resolve from the project's header search paths but
+# not from an app that has only the framework search path. libgit2's
+# git2/sys headers, for one, include "git2/common.h", which only resolves
+# with libgit2's include folder on the search path. Quoted includes in a
+# framework header also trip -Wquoted-include-in-framework-header. A
+# framework include resolves from -F alone, from any header, and quietly.
+#
+# A quoted name is looked up next to the including header first, then from
+# the top of the Headers folder, as the compiler would with libgit2's
+# include folder on the search path. Only the built copies change; the
+# sources keep their quoted includes. Running it again changes nothing.
+#
+# Fails if a quoted include doesn't resolve to a header in the framework,
+# or if any quoted include is left afterwards.
+#
+# Usage: script/rewrite_framework_header_includes <framework Headers folder> <framework name>
+
+set -euo pipefail
+
+if [ $# -ne 2 ] || [ ! -d "$1" ] || [ -z "$2" ]; then
+    echo "usage: $0 <framework Headers folder> <framework name>" >&2
+    exit 2
+fi
+
+headers=$(cd "$1" && pwd)
+framework=$2
+
+quoted_include='^[[:space:]]*#[[:space:]]*(include|import)[[:space:]]*"'
+failures=0
+
+# rewrite <header path relative to the Headers folder>
+rewrite() {
+    local file=$1 dir line prefix target rest resolved scratch
+    dir=$(dirname "${file}")
+    scratch=$(mktemp)
+
+    while IFS= read -r line || [ -n "${line}" ]; do
+        if [[ ${line} =~ ^([[:space:]]*#[[:space:]]*(include|import)[[:space:]]*)\"([^\"]+)\"(.*)$ ]]; then
+            prefix=${BASH_REMATCH[1]}
+            target=${BASH_REMATCH[3]}
+            rest=${BASH_REMATCH[4]}
+            resolved=
+            if [[ ${target} == *..* ]]; then
+                :
+            elif [ "${dir}" != . ] && [ -f "${headers}/${dir}/${target}" ]; then
+                resolved="${dir}/${target}"
+            elif [ -f "${headers}/${target}" ]; then
+                resolved=${target}
+            fi
+
+            if [ -z "${resolved}" ]; then
+                echo "error: ${headers}/${file}: can't resolve #include \"${target}\" to a header in ${framework}.framework" >&2
+                failures=$((failures + 1))
+            else
+                line="${prefix}<${framework}/${resolved}>${rest}"
+            fi
+        fi
+        printf '%s\n' "${line}"
+    done < "${headers}/${file}" > "${scratch}"
+
+    # Write through the existing file, which keeps its permissions.
+    cat "${scratch}" > "${headers}/${file}"
+    rm -f "${scratch}"
+}
+
+while IFS= read -r file; do
+    rewrite "${file#"${headers}"/}"
+done < <(grep -rlE --include='*.h' "${quoted_include}" "${headers}" || true)
+
+left=$(grep -rnE --include='*.h' "${quoted_include}" "${headers}" || true)
+if [ -n "${left}" ]; then
+    echo "error: quoted includes are left in ${headers}:" >&2
+    printf '%s\n' "${left}" >&2
+    exit 1
+fi
+
+if [ "${failures}" -ne 0 ]; then
+    exit 1
+fi

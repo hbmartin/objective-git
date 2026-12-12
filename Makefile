@@ -7,6 +7,7 @@
 #   deps      "script/bootstrap" and "script/update_libgit2"
 #   test      "Test project" (commented out in CI for now)
 #   check-headers  "Check public headers"
+#   check-headers-ios  "Check iOS public headers" (the ios-headers job)
 #   archive   "Archive project"
 #
 # Override the architecture on an Intel Mac or for a cross build:
@@ -36,13 +37,23 @@ DEPLOYMENT_TARGET_OVERRIDES := MACOSX_DEPLOYMENT_TARGET=13.0
 
 XCODEBUILD := xcodebuild -workspace $(WORKSPACE) -scheme "$(SCHEME)" ARCHS="$(ARCH)" $(DEPLOYMENT_TARGET_OVERRIDES)
 
+# The iOS framework, built for arm64 devices and the arm64 simulator without
+# signing: check-headers-ios only needs what the build stages, not an app to
+# run. The iOS test dependencies need iOS 15.0 for the same reason as the
+# macOS override above.
+IOS_SCHEME := ObjectiveGit iOS
+IOS_DESTINATIONS := "generic/platform=iOS Simulator" "generic/platform=iOS"
+IOS_XCODEBUILD := xcodebuild -workspace $(WORKSPACE) -scheme "$(IOS_SCHEME)" ARCHS=arm64 \
+	CODE_SIGNING_ALLOWED=NO IPHONEOS_DEPLOYMENT_TARGET=15.0 $(DEPLOYMENT_TARGET_OVERRIDES)
+
 MAKEFILE := $(firstword $(MAKEFILE_LIST))
 
 # Column the map target lines its descriptions up in.
 MAP_WIDTH := 24
 
 .PHONY: help map git-submodule-sync git-submodule-check deps bootstrap \
-	libgit2-clean build test check-headers archive clean git-clean-dry-run
+	libgit2-clean build test check-headers check-headers-ios archive clean \
+	git-clean-dry-run
 
 help: ## Show this help
 	@grep -hE '^[A-Za-z][A-Za-z0-9_.-]*:.*## ' $(MAKEFILE_LIST) \
@@ -124,6 +135,18 @@ check-headers: build ## Compile the public headers against the built framework a
 		| sed -n 's/^ *BUILT_PRODUCTS_DIR = //p' | head -n 1); \
 	if [ -z "$$products" ]; then echo "check-headers: xcodebuild reported no BUILT_PRODUCTS_DIR" >&2; exit 1; fi; \
 	script/check_framework_headers "$$products/ObjectiveGit.framework"
+
+# The same check for the iOS framework, built for the simulator and for
+# devices in turn.
+check-headers-ios: git-submodule-check ## Build the iOS framework for simulator and device, and check its public headers
+	@for destination in $(IOS_DESTINATIONS); do \
+		echo "check-headers-ios: building for $$destination"; \
+		$(IOS_XCODEBUILD) -destination "$$destination" build || exit 1; \
+		products=$$($(IOS_XCODEBUILD) -destination "$$destination" -showBuildSettings 2>/dev/null \
+			| sed -n 's/^ *BUILT_PRODUCTS_DIR = //p' | head -n 1); \
+		if [ -z "$$products" ]; then echo "check-headers-ios: xcodebuild reported no BUILT_PRODUCTS_DIR for $$destination" >&2; exit 1; fi; \
+		script/check_framework_headers "$$products/ObjectiveGit.framework" || exit 1; \
+	done
 
 archive: git-submodule-check ## Build a release archive of the macOS framework
 	$(XCODEBUILD) archive
