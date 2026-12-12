@@ -2042,6 +2042,7 @@
 				DYLIB_CURRENT_VERSION = 1;
 				HEADER_SEARCH_PATHS = (
 					"$(inherited)",
+					"$(SRCROOT)/External/libgit2/include",
 					External/build/include,
 				);
 				INFOPLIST_FILE = Info.plist;
@@ -2098,6 +2099,7 @@
 				DYLIB_CURRENT_VERSION = 1;
 				HEADER_SEARCH_PATHS = (
 					"$(inherited)",
+					"$(SRCROOT)/External/libgit2/include",
 					External/build/include,
 				);
 				INFOPLIST_FILE = Info.plist;
@@ -2122,6 +2124,7 @@
 				DYLIB_CURRENT_VERSION = 1;
 				HEADER_SEARCH_PATHS = (
 					"$(inherited)",
+					"$(SRCROOT)/External/libgit2/include",
 					External/build/include,
 				);
 				INFOPLIST_FILE = Info.plist;
@@ -2146,6 +2149,7 @@
 				DYLIB_CURRENT_VERSION = 1;
 				HEADER_SEARCH_PATHS = (
 					"$(inherited)",
+					"$(SRCROOT)/External/libgit2/include",
 					External/build/include,
 				);
 				INFOPLIST_FILE = Info.plist;

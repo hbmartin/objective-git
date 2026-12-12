@@ -47,6 +47,7 @@ function build_libgit2 ()
         -DUSE_THREADS:BOOL=ON \
         -DUSE_SSH:STRING=libssh2 \
         -DUSE_HTTPS:STRING=SecureTransport \
+        -DUSE_GSSAPI:BOOL=OFF \
         -DCMAKE_PREFIX_PATH:PATH="${ARCH_INSTALL_PATH}/" \
         -DPKG_CONFIG_USE_CMAKE_PREFIX_PATH:BOOL=ON \
         -DCMAKE_INSTALL_PREFIX:PATH="${ARCH_INSTALL_PATH}/" \
