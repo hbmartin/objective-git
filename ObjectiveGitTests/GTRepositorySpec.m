@@ -12,6 +12,8 @@
 
 #import "QuickSpec+GTFixtures.h"
 
+#import "git2/repository.h"
+
 QuickSpecBegin(GTRepositorySpec)
 
 static NSString * const readmeFile = @"README.md";
@@ -122,6 +124,57 @@ describe(@"+initializeEmptyRepositoryAtFileURL:options:error: git directory plac
 		expect(error).to(beNil());
 		expect(@(repo.bare)).to(beTruthy());
 		expect(resolvedPath(repo.gitDirectoryURL)).to(equal(resolvedPath(repoURL)));
+	});
+});
+
+describe(@"SHA-256 repositories", ^{
+	// libgit2 2.0 can create and open these, but ObjectiveGit still assumes
+	// SHA-1 object IDs, so it refuses them as libgit2 1.9 did.
+	__block NSURL *repoURL;
+
+	beforeEach(^{
+		repoURL = [QuickSpec.current.tempDirectoryFileURL URLByAppendingPathComponent:@"sha256-repo"];
+
+		// Call libgit2 outside expect(): it evaluates its argument in a block,
+		// which would capture a copy of `options` and `repository`.
+		git_repository_init_options options;
+		int gitError = git_repository_init_options_init(&options, GIT_REPOSITORY_INIT_OPTIONS_VERSION);
+		expect(@(gitError)).to(equal(@(GIT_OK)));
+		options.flags = GIT_REPOSITORY_INIT_MKPATH;
+		options.oid_type = GIT_OID_SHA256;
+
+		git_repository *repository = NULL;
+		gitError = git_repository_init_ext(&repository, repoURL.path.fileSystemRepresentation, &options);
+		expect(@(gitError)).to(equal(@(GIT_OK)));
+		git_oid_t oidType = git_repository_oid_type(repository);
+		expect(@(oidType)).to(equal(@(GIT_OID_SHA256)));
+		git_repository_free(repository);
+	});
+
+	it(@"should be refused by +repositoryWithURL:error:", ^{
+		NSError *error = nil;
+		GTRepository *repo = [GTRepository repositoryWithURL:repoURL error:&error];
+		expect(repo).to(beNil());
+		expect(error.domain).to(equal(GTGitErrorDomain));
+		expect(@(error.code)).to(equal(@(GIT_ENOTSUPPORTED)));
+	});
+
+	it(@"should be refused by -initWithURL:flags:ceilingDirs:error:", ^{
+		NSError *error = nil;
+		GTRepository *repo = [[GTRepository alloc] initWithURL:repoURL flags:0 ceilingDirs:nil error:&error];
+		expect(repo).to(beNil());
+		expect(error.domain).to(equal(GTGitErrorDomain));
+		expect(@(error.code)).to(equal(@(GIT_ENOTSUPPORTED)));
+	});
+
+	it(@"should be refused by -initWithGitRepository:", ^{
+		git_repository *repository = NULL;
+		int gitError = git_repository_open(&repository, repoURL.path.fileSystemRepresentation);
+		expect(@(gitError)).to(equal(@(GIT_OK)));
+
+		// -initWithGitRepository: owns the repository, and frees it on refusal.
+		GTRepository *repo = [[GTRepository alloc] initWithGitRepository:repository];
+		expect(repo).to(beNil());
 	});
 });
 

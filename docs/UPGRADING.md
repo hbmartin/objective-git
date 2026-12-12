@@ -156,6 +156,13 @@ API needs no changes; code touching the raw handle must rename the
   `GIT_REPOSITORY_INIT_NO_DOTGIT_DIR` flag, so ObjectiveGit implements it
   itself; as before, a non-bare repository with that flag but no working
   directory fails to initialize.
+- SHA-256 repositories are refused. libgit2 2.0 can open them, but
+  ObjectiveGit still treats object IDs as SHA-1, so opening, initializing or
+  cloning one fails with a `GIT_ENOTSUPPORTED` error, much as libgit2 1.9
+  refused them. A refused clone leaves the cloned directory on disk.
+  `-initWithGitRepository:` frees a SHA-256 repository it is handed and returns
+  nil. `GTOID` itself now handles both kinds of ID: `-SHA` returns all 64
+  characters of a SHA-256 ID, and a 64-character string parses as SHA-256.
 
 ## 3. Runtime behavior changes
 

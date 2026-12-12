@@ -9,6 +9,7 @@
 #import "GTSubmodule.h"
 #import "GTOID.h"
 #import "GTRepository.h"
+#import "GTRepository+Private.h"
 #import "NSError+Git.h"
 
 #import "git2/errors.h"
@@ -151,6 +152,7 @@
 		if (error != NULL) *error = [NSError git_errorFor:gitError description:@"Failed to open submodule %@ repository.", self.name];
 		return nil;
 	}
+	if (!GTRepositoryEnsureSupportedObjectFormat(repo, error)) return nil;
 
 	return [[GTRepository alloc] initWithGitRepository:repo];
 }

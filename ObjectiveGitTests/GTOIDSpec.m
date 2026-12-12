@@ -80,6 +80,43 @@ it(@"should return an error when initialized with a string shorter than 40 chara
 	expect(error).notTo(beNil());
 });
 
+describe(@"SHA-256 IDs", ^{
+	NSString *SHA256 = @"0f7ecd8086fa8f4404d3a388efbff6711f1bdf28ffd16a0d9b41d6c4fa5c2e17";
+
+	it(@"should round-trip all 64 characters", ^{
+		NSError *error = nil;
+		GTOID *oid = [[GTOID alloc] initWithSHA:SHA256 error:&error];
+
+		expect(error).to(beNil());
+		expect(oid).notTo(beNil());
+		expect(@(oid.git_oid->type)).to(equal(@(GIT_OID_SHA256)));
+		expect(oid.SHA).to(equal(SHA256));
+	});
+
+	it(@"should not equal the SHA-1 ID made from its first 40 characters", ^{
+		GTOID *oid = [[GTOID alloc] initWithSHA:SHA256];
+		GTOID *truncated = [[GTOID alloc] initWithSHA:[SHA256 substringToIndex:GIT_OID_SHA1_HEXSIZE]];
+
+		expect(truncated).notTo(beNil());
+		expect(oid).notTo(equal(truncated));
+	});
+
+	it(@"should hash equal IDs equally", ^{
+		GTOID *first = [[GTOID alloc] initWithSHA:SHA256];
+		GTOID *second = [[GTOID alloc] initWithSHA:SHA256];
+
+		expect(first).to(equal(second));
+		expect(@(first.hash)).to(equal(@(second.hash)));
+	});
+
+	it(@"should keep 40-character IDs as SHA-1", ^{
+		GTOID *oid = [[GTOID alloc] initWithSHA:testSHA];
+
+		expect(@(oid.git_oid->type)).to(equal(@(GIT_OID_SHA1)));
+		expect(oid.SHA).to(equal(testSHA));
+	});
+});
+
 afterEach(^{
 	[QuickSpec.current tearDown];
 });

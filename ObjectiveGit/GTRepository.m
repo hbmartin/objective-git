@@ -28,6 +28,7 @@
 //
 
 #import "GTRepository.h"
+#import "GTRepository+Private.h"
 
 #import "GTBlob.h"
 #import "GTBranch.h"
@@ -96,6 +97,19 @@ typedef struct {
 @interface GTRepository ()
 @property (nonatomic, assign, readonly) git_repository *git_repository;
 @end
+
+BOOL GTRepositoryEnsureSupportedObjectFormat(git_repository *repository, NSError **error) {
+	NSCParameterAssert(repository != NULL);
+
+	if (git_repository_oid_type(repository) == GIT_OID_SHA1) return YES;
+
+	NSString *path = @(git_repository_path(repository) ?: "");
+	git_repository_free(repository);
+
+	git_error_set_str(GIT_ERROR_REPOSITORY, "ObjectiveGit does not support SHA-256 repositories yet");
+	if (error != NULL) *error = [NSError git_errorFor:GIT_ENOTSUPPORTED description:[NSString stringWithFormat:@"Failed to open the repository at %@.", path] failureReason:@"The repository uses SHA-256 object IDs, which ObjectiveGit does not support yet."];
+	return NO;
+}
 
 @implementation GTRepository
 
@@ -168,6 +182,7 @@ typedef struct {
 		if (error != NULL) *error = [NSError git_errorFor:gitError description:@"Failed to initialize empty repository at URL %@.", localFileURL];
 		return nil;
 	}
+	if (!GTRepositoryEnsureSupportedObjectFormat(repository, error)) return nil;
 
 	return [[self alloc] initWithGitRepository:repository];
 }
@@ -183,6 +198,10 @@ typedef struct {
 
 - (instancetype)initWithGitRepository:(git_repository *)repository {
 	NSParameterAssert(repository != nil);
+
+	// The receiver owns the repository from here on, so it frees one it can't
+	// wrap. Callers that can report an error check this before getting here.
+	if (!GTRepositoryEnsureSupportedObjectFormat(repository, NULL)) return nil;
 
 	self = [super init];
 	if (self == nil) return nil;
@@ -204,6 +223,7 @@ typedef struct {
 		if (error != NULL) *error = [NSError git_errorFor:gitError description:@"Failed to open repository at URL %@.", localFileURL];
 		return nil;
 	}
+	if (!GTRepositoryEnsureSupportedObjectFormat(r, error)) return nil;
 
 	return [self initWithGitRepository:r];
 }
@@ -235,6 +255,7 @@ typedef struct {
 		if (error != NULL) *error = [NSError git_errorFor:gitError description:@"Failed to open repository at URL %@.", localFileURL];
 		return nil;
 	}
+	if (!GTRepositoryEnsureSupportedObjectFormat(r, error)) return nil;
 
 	return [self initWithGitRepository:r];
 }
@@ -336,6 +357,7 @@ struct GTRemoteCreatePayload {
 		if (error != NULL) *error = [NSError git_errorFor:gitError description:@"Failed to clone repository from %@ to %@", originURL, workdirURL];
 		return nil;
 	}
+	if (!GTRepositoryEnsureSupportedObjectFormat(repository, error)) return nil;
 
 	return [[self alloc] initWithGitRepository:repository];
 }
@@ -346,7 +368,7 @@ struct GTRemoteCreatePayload {
 	int gitError = git_object_lookup(&obj, self.git_repository, oid, (git_object_t)type);
 	if (gitError < GIT_OK) {
 		if (error != NULL) {
-			char oid_str[GIT_OID_SHA1_HEXSIZE + 1];
+			char oid_str[GIT_OID_MAX_HEXSIZE + 1];
 			git_oid_tostr(oid_str, sizeof(oid_str), oid);
 			*error = [NSError git_errorFor:gitError description:@"Failed to lookup object" userInfo:@{GTGitErrorOID: [GTOID oidWithGitOid:oid]} failureReason:@"The object %s couldn't be found in the repository.", oid_str];
 		}
