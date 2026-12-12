@@ -141,9 +141,14 @@ API needs no changes; code touching the raw handle must rename the
   libgit2 removed transport flags (`GIT_TRANSPORTFLAGS_NONE` is gone from its
   headers), and the option was already ignored. They still compile; delete
   the option from your clone options dictionary to silence the warning.
-- `GTRepositoryInitWithoutDotGit` is deprecated and has no effect: libgit2
-  2.0 dropped `GIT_REPOSITORY_INIT_NO_DOTGIT_DIR`, and the same behavior is
-  now implied when a separate working directory path is set.
+- Repository initialization keeps its old layout rules even though libgit2
+  2.0 changed them. With `GTRepositoryInitOptionsWorkingDirectoryPath` set,
+  the git directory is still created at `<fileURL>/.git` (bare libgit2 2.0
+  would use `<fileURL>` itself), and `GTRepositoryInitWithoutDotGit` still
+  opts out of the `.git` suffix. libgit2 2.0 removed the underlying
+  `GIT_REPOSITORY_INIT_NO_DOTGIT_DIR` flag, so ObjectiveGit implements it
+  itself; as before, a non-bare repository with that flag but no working
+  directory fails to initialize.
 
 ## 3. Runtime behavior changes
 
