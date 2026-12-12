@@ -287,9 +287,11 @@ release binary:
   `script/update_libgit2_ios` (iOS) as before, or `make deps`. Builds are
   cached; the macOS cache key covers the libgit2 submodule revision and the
   content of every local change in it, the host architecture, the build
-  scripts, and the cmake, C compiler, macOS SDK and Homebrew libssh2
-  versions, so stale artifacts from the previous fork are rebuilt
-  automatically.
+  scripts, the cmake, C compiler (the one `$CC` names), macOS SDK and
+  Homebrew libssh2 versions, and the `CC`, `CFLAGS`, `CPPFLAGS`, `LDFLAGS`
+  and `CMAKE_*` environment variables cmake and the compiler read, so stale
+  artifacts from the previous fork are rebuilt automatically, and so is an
+  archive built with other compiler settings.
 - The iOS OpenSSL, libssh2 and libgit2 builds are cached the same way, in
   `External/build/<library>.stamp`. Each key covers the library's submodule
   revision and the content of every local change in it, the build scripts,
@@ -300,7 +302,11 @@ release binary:
   which libssh2 it finds. The first run after upgrading rebuilds all three.
 - Because the keys hash the content of local changes rather than listing
   the changed files, every edit to a dependency's checkout triggers a
-  rebuild, including another edit to a file that was already modified.
+  rebuild, including another edit to a file that was already modified. They
+  hash the bytes on disk, so a line-ending change that `.gitattributes`
+  would normalize away still counts, and they record file modes, including
+  an untracked file's executable bit. The first run after upgrading
+  rebuilds everything once, because the key scripts changed.
 - The macOS static libgit2 is built with pthreads, SecureTransport HTTPS,
   and libssh2 SSH (`-DUSE_SSH=libssh2`); Homebrew `libssh2` is required on
   the host.

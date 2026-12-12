@@ -51,8 +51,13 @@ key_value() {
 #   a source, or editing an already-edited one again, invalidates the archive;
 # - the host architecture, since the archive is built for the host only;
 # - this script and the key helper, so changing the cmake flags invalidates it;
-# - the toolchain and libssh2 the build uses: cmake, the C compiler, the macOS
-#   SDK and Homebrew's libssh2.
+# - the toolchain and libssh2 the build uses: cmake, the C compiler (the one
+#   $CC names, as cmake picks it), the macOS SDK and Homebrew's libssh2;
+# - the environment variables cmake and the compiler read, which the cmake
+#   call below doesn't override, such as CC and CFLAGS.
+# SDKROOT and DEVELOPER_DIR are left out: Xcode sets them for its build phase
+# and `make` doesn't, so keying on them would rebuild whenever the two take
+# turns. The compiler and SDK versions above already record what they pick.
 # If any part of the key cannot be computed we rebuild rather than trust an
 # archive we cannot account for.
 build_key() {
@@ -60,9 +65,16 @@ build_key() {
   uname -m || return 1
   git hash-object "$script_path" "$script_dir/submodule_key.sh" || return 1
   key_value cmake cmake --version || return 1
-  key_value cc cc --version || return 1
+  # Unquoted, so that a CC such as "ccache clang" runs as a command.
+  # shellcheck disable=SC2086
+  key_value cc ${CC:-cc} --version || return 1
   key_value sdk xcrun --sdk macosx --show-sdk-version || return 1
   key_value libssh2 pkg-config --modversion libssh2 || return 1
+  for key_variable in CC CFLAGS CPPFLAGS LDFLAGS CMAKE_BUILD_TYPE \
+    CMAKE_TOOLCHAIN_FILE CMAKE_GENERATOR CMAKE_C_COMPILER_LAUNCHER; do
+    eval "key_variable_value=\${$key_variable-}"
+    printf '%s=%s\n' "$key_variable" "$key_variable_value"
+  done
 }
 
 key=$(build_key) || key=''
