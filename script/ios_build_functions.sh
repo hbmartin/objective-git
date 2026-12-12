@@ -2,6 +2,7 @@
 
 SCRIPT_DIR=$(cd "$(dirname "$0")" && pwd)
 source "${SCRIPT_DIR}/xcode_functions.sh"
+source "${SCRIPT_DIR}/submodule_key.sh"
 
 function setup_build_environment ()
 {
@@ -169,9 +170,10 @@ function create_xcframework ()
 # ios_build_key <submodule> [<dependency> ...]
 # Prints the inputs one library build depends on, mirroring build_key in
 # script/update_libgit2. The library is rebuilt whenever any of them change:
-# - the submodule's revision and working-tree changes,
+# - the submodule's revision and the content of every local change in it
+#   (submodule_state_key in submodule_key.sh),
 # - the calling script and the shared build helpers,
-# - the slices, deployment target, iOS SDK version and Xcode build,
+# - the slices, deployment target, iOS SDK version, Xcode build and cmake,
 # - the recorded build of each dependency (External/build/<dependency>.stamp),
 #   so rebuilding OpenSSL forces libssh2 to rebuild, and libssh2 libgit2.
 # Fails (so callers rebuild) if any input cannot be read.
@@ -181,13 +183,12 @@ function ios_build_key ()
     shift
     local sdk_version dependency stamp stamp_hash
 
-    git -C "${submodule}" rev-parse HEAD || return 1
-    git -C "${submodule}" status --porcelain --untracked-files=all \
-        -- . ':(exclude)build' || return 1
+    submodule_state_key "${submodule}" || return 1
     git hash-object \
         "${SCRIPT_DIR}/$(basename "$0")" \
         "${SCRIPT_DIR}/ios_build_functions.sh" \
-        "${SCRIPT_DIR}/xcode_functions.sh" || return 1
+        "${SCRIPT_DIR}/xcode_functions.sh" \
+        "${SCRIPT_DIR}/submodule_key.sh" || return 1
 
     sdk_version=$(ios_sdk_version)
     [ -n "${sdk_version}" ] || return 1
@@ -195,6 +196,9 @@ function ios_build_key ()
     echo "deployment-target=${IPHONEOS_DEPLOYMENT_TARGET}"
     echo "sdk=${sdk_version}"
     /usr/bin/xcodebuild -version || return 1
+    # libssh2 and libgit2 build with cmake; OpenSSL doesn't need it, so a
+    # missing cmake is recorded as empty rather than failing the key.
+    echo "cmake=$(cmake --version 2>/dev/null | head -n 1)"
 
     for dependency in "$@"
     do

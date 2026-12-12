@@ -21,19 +21,48 @@ submodule="$root/External/libgit2"
 archive="$root/External/libgit2.a"
 stamp="$root/External/libgit2.a.stamp"
 
-# A key identifying the archive we would produce. It covers the submodule
-# revision, so switching revisions invalidates the archive even when the new
-# revision only deletes or renames sources; the submodule working tree, so
-# local edits and deletions invalidate it; the host architecture, since the
-# archive is built for the host only; and this script, so changing the cmake
-# flags invalidates it. If any part of the key cannot be computed we rebuild
-# rather than trust an archive we cannot account for.
+. "$script_dir/submodule_key.sh"
+
+export ARCH_PREFIX=/opt/homebrew
+
+# OpenSSL is keg-only, so add its pkgconfig location manually
+export PKG_CONFIG_PATH=$ARCH_PREFIX/opt/openssl/lib/pkgconfig:$ARCH_PREFIX/lib/pkgconfig
+
+# augment path to help it find cmake installed in /usr/local/bin,
+# e.g. via brew. Xcode's Run Script phase doesn't seem to honor
+# ~/.MacOSX/environment.plist. Set before the build key so the key sees the
+# same cmake and libssh2 the build will use.
+PATH="$ARCH_PREFIX/bin:$PATH"
+
+# key_value <label> <command> [<argument> ...]
+# Prints "<label>=<first line of the command's output>". Fails if that is
+# empty, for example because the tool is missing.
+key_value() {
+  key_value_label=$1
+  shift
+  key_value_output=$("$@" 2>/dev/null | head -n 1)
+  [ -n "$key_value_output" ] || return 1
+  echo "$key_value_label=$key_value_output"
+}
+
+# A key identifying the archive we would produce. It covers:
+# - the submodule revision and the content of every local change in it
+#   (submodule_state_key), so switching revisions, editing, deleting or adding
+#   a source, or editing an already-edited one again, invalidates the archive;
+# - the host architecture, since the archive is built for the host only;
+# - this script and the key helper, so changing the cmake flags invalidates it;
+# - the toolchain and libssh2 the build uses: cmake, the C compiler, the macOS
+#   SDK and Homebrew's libssh2.
+# If any part of the key cannot be computed we rebuild rather than trust an
+# archive we cannot account for.
 build_key() {
-  git -C "$submodule" rev-parse HEAD || return 1
-  git -C "$submodule" status --porcelain --untracked-files=all \
-    -- . ':(exclude)build' || return 1
+  submodule_state_key "$submodule" || return 1
   uname -m || return 1
-  git hash-object "$script_path" || return 1
+  git hash-object "$script_path" "$script_dir/submodule_key.sh" || return 1
+  key_value cmake cmake --version || return 1
+  key_value cc cc --version || return 1
+  key_value sdk xcrun --sdk macosx --show-sdk-version || return 1
+  key_value libssh2 pkg-config --modversion libssh2 || return 1
 }
 
 key=$(build_key) || key=''
@@ -66,16 +95,6 @@ fi
 
 mkdir build
 cd build
-
-export ARCH_PREFIX=/opt/homebrew
-
-# OpenSSL is keg-only, so add its pkgconfig location manually
-export PKG_CONFIG_PATH=$ARCH_PREFIX/opt/openssl/lib/pkgconfig:$ARCH_PREFIX/lib/pkgconfig
-
-# augment path to help it find cmake installed in /usr/local/bin,
-# e.g. via brew. Xcode's Run Script phase doesn't seem to honor
-# ~/.MacOSX/environment.plist
-PATH="$ARCH_PREFIX/bin:$PATH"
 
 cmake --version
 cmake -DBUILD_SHARED_LIBS:BOOL=OFF \
