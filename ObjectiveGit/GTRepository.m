@@ -144,6 +144,66 @@ static BOOL GTPathIsGitDirectory(NSString *path) {
 	return gitError == GIT_OK;
 }
 
+// path with symlinks resolved, or nil if it doesn't exist.
+static NSString *GTResolvedPath(const char *path) {
+	if (path == NULL) return nil;
+	char resolved[PATH_MAX];
+	if (realpath(path, resolved) == NULL) return nil;
+	return @(resolved);
+}
+
+// libgit2 reinitializes an existing repository by rewriting its config (and
+// HEAD, if given an initial HEAD) before it opens it, so a check after
+// git_repository_init_ext() returns comes too late. Before reinitializing the
+// repository at gitDirectory, check that:
+// - gitDirectory/.git isn't a repository as well (the layout left by the
+//   libgit2 1.9 rules), since libgit2 would write to gitDirectory and then
+//   open and return gitDirectory/.git;
+// - it uses SHA-1 object IDs, which is all ObjectiveGit supports;
+// - unless workingDirectory is nil (bare), the working directory already is
+//   the repository's: its .git leads to gitDirectory and gitDirectory's
+//   working directory is it. Otherwise libgit2 would point core.worktree at
+//   it without writing it a .git link, and the old checkout's .git would then
+//   follow core.worktree to the new directory.
+// Writes nothing.
+static BOOL GTRepositoryCheckReinitialization(NSString *gitDirectory, NSString *workingDirectory, NSError **error) {
+	NSString *nestedGitDirectory = [gitDirectory stringByAppendingPathComponent:@".git"];
+	if (GTPathIsGitDirectory(nestedGitDirectory)) {
+		git_error_set_str(GIT_ERROR_REPOSITORY, [NSString stringWithFormat:@"both '%@' and '%@' are git repositories", gitDirectory, nestedGitDirectory].UTF8String);
+		if (error != NULL) *error = [NSError git_errorFor:GIT_EAMBIGUOUS description:@"Failed to reinitialize the repository at %@.", gitDirectory];
+		return NO;
+	}
+
+	git_repository *existing = NULL;
+	int gitError = git_repository_open_ext(&existing, gitDirectory.fileSystemRepresentation, GIT_REPOSITORY_OPEN_NO_SEARCH | GIT_REPOSITORY_OPEN_NO_DOTGIT, NULL);
+	if (gitError != GIT_OK) {
+		if (error != NULL) *error = [NSError git_errorFor:gitError description:@"Failed to open the repository at %@.", gitDirectory];
+		return NO;
+	}
+	// Frees the repository if it refuses it.
+	if (!GTRepositoryEnsureSupportedObjectFormat(existing, error)) return NO;
+	NSString *resolvedGitDirectory = GTResolvedPath(git_repository_path(existing));
+	git_repository_free(existing);
+
+	if (workingDirectory == nil) return YES;
+
+	BOOL belongsToRepository = NO;
+	git_repository *linked = NULL;
+	if (git_repository_open_ext(&linked, workingDirectory.fileSystemRepresentation, GIT_REPOSITORY_OPEN_NO_SEARCH, NULL) == GIT_OK) {
+		NSString *linkedGitDirectory = GTResolvedPath(git_repository_path(linked));
+		NSString *linkedWorkingDirectory = GTResolvedPath(git_repository_workdir(linked));
+		NSString *resolvedWorkingDirectory = GTResolvedPath(workingDirectory.fileSystemRepresentation);
+		belongsToRepository = resolvedGitDirectory != nil && [linkedGitDirectory isEqualToString:resolvedGitDirectory] &&
+			resolvedWorkingDirectory != nil && [linkedWorkingDirectory isEqualToString:resolvedWorkingDirectory];
+		git_repository_free(linked);
+	}
+	if (belongsToRepository) return YES;
+
+	git_error_set_str(GIT_ERROR_REPOSITORY, [NSString stringWithFormat:@"'%@' is already a repository whose working directory is not '%@'", gitDirectory, workingDirectory].UTF8String);
+	if (error != NULL) *error = [NSError git_errorFor:GIT_EEXISTS description:@"Failed to reinitialize the repository at %@.", gitDirectory];
+	return NO;
+}
+
 + (instancetype)initializeEmptyRepositoryAtFileURL:(NSURL *)localFileURL options:(NSDictionary *)optionsDict error:(NSError **)error {
 	if (!localFileURL.isFileURL || localFileURL.path == nil) {
 		if (error != NULL) *error = [NSError errorWithDomain:NSCocoaErrorDomain code:NSFileWriteUnsupportedSchemeError userInfo:@{ NSLocalizedDescriptionKey: NSLocalizedString(@"Invalid file path URL to initialize repository.", @"") }];
@@ -179,6 +239,9 @@ static BOOL GTPathIsGitDirectory(NSString *path) {
 	// reinitializes it in place, or refuses with GIT_EEXISTS under
 	// GTRepositoryInitWithoutReinitializing, instead of creating a second
 	// repository inside it and pointing the working directory there.
+	// Either way, an existing repository is only reinitialized if the
+	// working directory already is its own (see
+	// GTRepositoryCheckReinitialization()).
 	NSString *repositoryPath = localFileURL.path;
 	BOOL hasDotGit = [repositoryPath.lastPathComponent isEqualToString:@".git"];
 	if (!bare && !hasDotGit) {
@@ -190,6 +253,35 @@ static BOOL GTPathIsGitDirectory(NSString *path) {
 			git_error_set_str(GIT_ERROR_REPOSITORY, "cannot pick working directory for non-bare repository that isn't a '.git' directory");
 			if (error != NULL) *error = [NSError git_errorFor:GIT_ERROR description:@"Failed to initialize empty repository at URL %@.", localFileURL];
 			return nil;
+		}
+	}
+
+	// Under GTRepositoryInitWithoutReinitializing libgit2 refuses an existing
+	// repository before writing anything. Otherwise, work out the git
+	// directory and working directory libgit2 will use, as
+	// repo_init_directories() does from what we pass it, and check an
+	// existing repository there before libgit2 rewrites it.
+	if ((initFlags & GTRepositoryInitWithoutReinitializing) == 0) {
+		NSString *givenWorkingDirectory = optionsDict[GTRepositoryInitOptionsWorkingDirectoryPath];
+		NSString *gitDirectory = repositoryPath;
+		if (!bare && givenWorkingDirectory == nil && !hasDotGit) {
+			gitDirectory = [repositoryPath stringByAppendingPathComponent:@".git"];
+		}
+
+		if (GTPathIsGitDirectory(gitDirectory)) {
+			NSString *workingDirectory = nil;
+			if (!bare) {
+				if (givenWorkingDirectory == nil) {
+					workingDirectory = gitDirectory.stringByDeletingLastPathComponent;
+				} else if (givenWorkingDirectory.isAbsolutePath) {
+					workingDirectory = givenWorkingDirectory;
+				} else {
+					// libgit2 resolves a relative working directory from the
+					// git directory.
+					workingDirectory = [gitDirectory stringByAppendingPathComponent:givenWorkingDirectory];
+				}
+			}
+			if (!GTRepositoryCheckReinitialization(gitDirectory, workingDirectory, error)) return nil;
 		}
 	}
 

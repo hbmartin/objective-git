@@ -175,6 +175,18 @@ API needs no changes; code touching the raw handle must rename the
   `GTRepositoryInitWithoutReinitializing`. libgit2 1.9 instead created a
   second, empty repository inside it at `<fileURL>/.git` and pointed the
   working directory there.
+- Reinitializing an existing repository, whether at `<fileURL>/.git` or at
+  `<fileURL>` itself, now checks it before libgit2 writes anything:
+  - The working directory has to be the repository's own already: its `.git`
+    leads to the repository, and the repository's working directory is it.
+    Otherwise initialization fails with `GIT_EEXISTS`. libgit2 used to point
+    `core.worktree` at the new directory without giving it a `.git` link, so
+    git couldn't find the repository from there, and the old checkout's `.git`
+    then led to the new directory.
+  - If both `<fileURL>` and `<fileURL>/.git` are repositories (the layout the
+    libgit2 1.9 rules left behind), it fails with `GIT_EAMBIGUOUS`. libgit2
+    used to rewrite the outer one's config and return the empty inner one.
+  - A SHA-256 repository is refused before its config or HEAD changes.
 - SHA-256 repositories are refused. libgit2 2.0 can open them, but
   ObjectiveGit still treats object IDs as SHA-1, so opening, initializing or
   cloning one fails with a `GIT_ENOTSUPPORTED` error, much as libgit2 1.9

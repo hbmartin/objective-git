@@ -12,7 +12,12 @@
 
 #import "QuickSpec+GTFixtures.h"
 
+#import "git2/blob.h"
+#import "git2/commit.h"
+#import "git2/config.h"
 #import "git2/repository.h"
+#import "git2/signature.h"
+#import "git2/tree.h"
 
 QuickSpecBegin(GTRepositorySpec)
 
@@ -152,6 +157,48 @@ describe(@"+initializeEmptyRepositoryAtFileURL:options:error: git directory plac
 		}
 	});
 
+	it(@"should reinitialize <path>/.git with its own working directory", ^{
+		NSURL *repoURL = [baseURL URLByAppendingPathComponent:@"plain"];
+
+		NSError *error = nil;
+		GTRepository *existing = [GTRepository initializeEmptyRepositoryAtFileURL:repoURL options:nil error:&error];
+		expect(existing).notTo(beNil());
+		expect(error).to(beNil());
+
+		GTRepository *repo = [GTRepository initializeEmptyRepositoryAtFileURL:repoURL options:@{ GTRepositoryInitOptionsWorkingDirectoryPath: repoURL.path } error:&error];
+		expect(repo).notTo(beNil());
+		expect(error).to(beNil());
+		expect(resolvedPath(repo.gitDirectoryURL)).to(equal(resolvedPath([repoURL URLByAppendingPathComponent:@".git"])));
+		expect(resolvedPath(repo.fileURL)).to(equal(resolvedPath(repoURL)));
+	});
+
+	it(@"should refuse to reinitialize <path>/.git with a different working directory", ^{
+		NSURL *repoURL = [baseURL URLByAppendingPathComponent:@"plain"];
+		NSURL *configURL = [repoURL URLByAppendingPathComponent:@".git/config"];
+		NSURL *elsewhereURL = [baseURL URLByAppendingPathComponent:@"elsewhere"];
+
+		NSError *error = nil;
+		GTRepository *existing = [GTRepository initializeEmptyRepositoryAtFileURL:repoURL options:nil error:&error];
+		expect(existing).notTo(beNil());
+		expect(error).to(beNil());
+		NSData *config = [NSData dataWithContentsOfURL:configURL];
+		expect(config).notTo(beNil());
+
+		NSDictionary *options = @{
+			GTRepositoryInitOptionsFlags: @(GTRepositoryInitCreatingIntermediateDirectories),
+			GTRepositoryInitOptionsWorkingDirectoryPath: elsewhereURL.path,
+		};
+		GTRepository *repo = [GTRepository initializeEmptyRepositoryAtFileURL:repoURL options:options error:&error];
+		expect(repo).to(beNil());
+		expect(error.domain).to(equal(GTGitErrorDomain));
+		expect(@(error.code)).to(equal(@(GIT_EEXISTS)));
+
+		// libgit2 would have pointed core.worktree at the new directory
+		// without giving it a .git link.
+		expect([NSData dataWithContentsOfURL:configURL]).to(equal(config));
+		expect(@([NSFileManager.defaultManager fileExistsAtPath:elsewhereURL.path])).to(beFalsy());
+	});
+
 	it(@"should resolve a relative working directory from <path>/.git", ^{
 		NSURL *repoURL = [baseURL URLByAppendingPathComponent:@"relative-workdir"];
 		NSDictionary *options = @{
@@ -176,6 +223,8 @@ describe(@"+initializeEmptyRepositoryAtFileURL:options:error: git directory plac
 		__block NSURL *repoURL;
 		__block NSURL *workdirURL;
 		__block NSString *gitlink;
+		__block NSData *config;
+		__block NSData *head;
 		__block GTCommit *commit;
 
 		NSString *(^readGitlink)(void) = ^{
@@ -184,13 +233,25 @@ describe(@"+initializeEmptyRepositoryAtFileURL:options:error: git directory plac
 		BOOL (^hasNestedRepository)(void) = ^{
 			return [NSFileManager.defaultManager fileExistsAtPath:[repoURL URLByAppendingPathComponent:@".git"].path];
 		};
+		NSData *(^readMetadata)(NSString *) = ^(NSString *name) {
+			return [NSData dataWithContentsOfURL:[repoURL URLByAppendingPathComponent:name]];
+		};
+		// What a refused reinitialization must leave as it was.
+		void (^expectUnchanged)(void) = ^{
+			expect(readMetadata(@"config")).to(equal(config));
+			expect(readMetadata(@"HEAD")).to(equal(head));
+			expect(readGitlink()).to(equal(gitlink));
+		};
 
 		beforeEach(^{
 			repoURL = [baseURL URLByAppendingPathComponent:@"meta"];
 			workdirURL = [baseURL URLByAppendingPathComponent:@"meta-checkout"];
+			// The commit below goes to refs/heads/master, so don't leave HEAD
+			// to init.defaultBranch.
 			NSDictionary *options = @{
 				GTRepositoryInitOptionsFlags: @(GTRepositoryInitWithoutDotGit | GTRepositoryInitCreatingIntermediateDirectories),
 				GTRepositoryInitOptionsWorkingDirectoryPath: workdirURL.path,
+				GTRepositoryInitOptionsInitialHEAD: @"refs/heads/master",
 			};
 
 			NSError *error = nil;
@@ -206,6 +267,10 @@ describe(@"+initializeEmptyRepositoryAtFileURL:options:error: git directory plac
 
 			gitlink = readGitlink();
 			expect(gitlink).notTo(beNil());
+			config = readMetadata(@"config");
+			expect(config).notTo(beNil());
+			head = readMetadata(@"HEAD");
+			expect(head).notTo(beNil());
 		});
 
 		it(@"should refuse to reinitialize it with GTRepositoryInitWithoutReinitializing", ^{
@@ -224,6 +289,52 @@ describe(@"+initializeEmptyRepositoryAtFileURL:options:error: git directory plac
 			// repository inside it and pointed the working directory there.
 			expect(@(hasNestedRepository())).to(beFalsy());
 			expect(readGitlink()).to(equal(gitlink));
+		});
+
+		it(@"should refuse to reinitialize it with a different working directory", ^{
+			NSURL *otherWorkdirURL = [baseURL URLByAppendingPathComponent:@"other-checkout"];
+			NSDictionary *options = @{
+				GTRepositoryInitOptionsFlags: @(GTRepositoryInitCreatingIntermediateDirectories),
+				GTRepositoryInitOptionsWorkingDirectoryPath: otherWorkdirURL.path,
+			};
+
+			NSError *error = nil;
+			GTRepository *repo = [GTRepository initializeEmptyRepositoryAtFileURL:repoURL options:options error:&error];
+			expect(repo).to(beNil());
+			expect(error.domain).to(equal(GTGitErrorDomain));
+			expect(@(error.code)).to(equal(@(GIT_EEXISTS)));
+
+			// libgit2 would have pointed core.worktree at the new directory
+			// without giving it a .git link, and meta-checkout/.git would then
+			// have led git to the new directory.
+			expectUnchanged();
+			expect(@([NSFileManager.defaultManager fileExistsAtPath:otherWorkdirURL.path])).to(beFalsy());
+		});
+
+		it(@"should refuse to reinitialize it when <path>/.git is a repository too", ^{
+			// The layout the libgit2 1.9 rules left behind: a second, empty
+			// repository inside the first.
+			NSURL *nestedURL = [repoURL URLByAppendingPathComponent:@".git"];
+			NSError *error = nil;
+			GTRepository *nested = [GTRepository initializeEmptyRepositoryAtFileURL:nestedURL options:@{ GTRepositoryInitOptionsFlags: @(GTRepositoryInitBare) } error:&error];
+			expect(nested).notTo(beNil());
+			expect(error).to(beNil());
+			NSData *nestedConfig = [NSData dataWithContentsOfURL:[nestedURL URLByAppendingPathComponent:@"config"]];
+			expect(nestedConfig).notTo(beNil());
+
+			NSDictionary *options = @{
+				GTRepositoryInitOptionsFlags: @(GTRepositoryInitCreatingIntermediateDirectories),
+				GTRepositoryInitOptionsWorkingDirectoryPath: workdirURL.path,
+			};
+			GTRepository *repo = [GTRepository initializeEmptyRepositoryAtFileURL:repoURL options:options error:&error];
+			expect(repo).to(beNil());
+			expect(error.domain).to(equal(GTGitErrorDomain));
+			expect(@(error.code)).to(equal(@(GIT_EAMBIGUOUS)));
+
+			// libgit2 would have rewritten <path>'s config and then returned
+			// the empty repository at <path>/.git.
+			expectUnchanged();
+			expect([NSData dataWithContentsOfURL:[nestedURL URLByAppendingPathComponent:@"config"]]).to(equal(nestedConfig));
 		});
 
 		it(@"should reinitialize it in place", ^{
@@ -296,6 +407,42 @@ describe(@"SHA-256 repositories", ^{
 		// -initWithGitRepository: owns the repository, and frees it on refusal.
 		GTRepository *repo = [[GTRepository alloc] initWithGitRepository:repository];
 		expect(repo).to(beNil());
+	});
+
+	it(@"should be refused by +initializeEmptyRepositoryAtFileURL:options:error: without changing it", ^{
+		NSURL *gitDirectoryURL = [repoURL URLByAppendingPathComponent:@".git"];
+
+		// A setting libgit2 would rewrite while reinitializing.
+		git_repository *repository = NULL;
+		int gitError = git_repository_open(&repository, repoURL.path.fileSystemRepresentation);
+		expect(@(gitError)).to(equal(@(GIT_OK)));
+		git_config *config = NULL;
+		gitError = git_repository_config(&config, repository);
+		expect(@(gitError)).to(equal(@(GIT_OK)));
+		gitError = git_config_set_bool(config, "core.logallrefupdates", 0);
+		expect(@(gitError)).to(equal(@(GIT_OK)));
+		git_config_free(config);
+		git_repository_free(repository);
+
+		NSData *configData = [NSData dataWithContentsOfURL:[gitDirectoryURL URLByAppendingPathComponent:@"config"]];
+		NSData *headData = [NSData dataWithContentsOfURL:[gitDirectoryURL URLByAppendingPathComponent:@"HEAD"]];
+		expect(configData).notTo(beNil());
+		expect(headData).notTo(beNil());
+
+		NSDictionary *options = @{
+			GTRepositoryInitOptionsWorkingDirectoryPath: repoURL.path,
+			GTRepositoryInitOptionsInitialHEAD: @"refs/heads/other",
+		};
+		NSError *error = nil;
+		GTRepository *repo = [GTRepository initializeEmptyRepositoryAtFileURL:repoURL options:options error:&error];
+		expect(repo).to(beNil());
+		expect(error.domain).to(equal(GTGitErrorDomain));
+		expect(@(error.code)).to(equal(@(GIT_ENOTSUPPORTED)));
+
+		// Refused before libgit2 rewrote the config and pointed HEAD at
+		// refs/heads/other.
+		expect([NSData dataWithContentsOfURL:[gitDirectoryURL URLByAppendingPathComponent:@"config"]]).to(equal(configData));
+		expect([NSData dataWithContentsOfURL:[gitDirectoryURL URLByAppendingPathComponent:@"HEAD"]]).to(equal(headData));
 	});
 });
 
