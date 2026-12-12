@@ -380,6 +380,33 @@ describe(@"SHA-256 repositories", ^{
 		expect(@(gitError)).to(equal(@(GIT_OK)));
 		git_oid_t oidType = git_repository_oid_type(repository);
 		expect(@(oidType)).to(equal(@(GIT_OID_SHA256)));
+
+		// One commit with one file, so that a clone has something to check out.
+		const char *contents = "SHA-256\n";
+		git_oid blobOID;
+		gitError = git_blob_create_from_buffer(&blobOID, repository, contents, strlen(contents));
+		expect(@(gitError)).to(equal(@(GIT_OK)));
+		git_treebuilder *builder = NULL;
+		gitError = git_treebuilder_new(&builder, repository, NULL);
+		expect(@(gitError)).to(equal(@(GIT_OK)));
+		gitError = git_treebuilder_insert(NULL, builder, "file.txt", &blobOID, GIT_FILEMODE_BLOB);
+		expect(@(gitError)).to(equal(@(GIT_OK)));
+		git_oid treeOID;
+		gitError = git_treebuilder_write(&treeOID, builder);
+		expect(@(gitError)).to(equal(@(GIT_OK)));
+		git_treebuilder_free(builder);
+		git_tree *tree = NULL;
+		gitError = git_tree_lookup(&tree, repository, &treeOID);
+		expect(@(gitError)).to(equal(@(GIT_OK)));
+		git_signature *signature = NULL;
+		gitError = git_signature_new(&signature, "ObjectiveGit", "objective-git@example.invalid", 1700000000, 0);
+		expect(@(gitError)).to(equal(@(GIT_OK)));
+		git_oid commitOID;
+		gitError = git_commit_create_v(&commitOID, repository, "HEAD", signature, signature, NULL, "Initial commit", tree, 0);
+		expect(@(gitError)).to(equal(@(GIT_OK)));
+		git_signature_free(signature);
+		git_tree_free(tree);
+
 		git_repository_free(repository);
 	});
 
@@ -443,6 +470,46 @@ describe(@"SHA-256 repositories", ^{
 		// refs/heads/other.
 		expect([NSData dataWithContentsOfURL:[gitDirectoryURL URLByAppendingPathComponent:@"config"]]).to(equal(configData));
 		expect([NSData dataWithContentsOfURL:[gitDirectoryURL URLByAppendingPathComponent:@"HEAD"]]).to(equal(headData));
+	});
+
+	it(@"should be refused by +cloneFromURL:toWorkingDirectory:options:error:transferProgressBlock:, removing the destination it created", ^{
+		NSURL *destinationURL = [QuickSpec.current.tempDirectoryFileURL URLByAppendingPathComponent:@"sha256-clone"];
+
+		NSError *error = nil;
+		GTRepository *repo = [GTRepository cloneFromURL:repoURL toWorkingDirectory:destinationURL options:nil error:&error transferProgressBlock:nil];
+		expect(repo).to(beNil());
+		expect(error.domain).to(equal(GTGitErrorDomain));
+		expect(@(error.code)).to(equal(@(GIT_ENOTSUPPORTED)));
+
+		// The clone and its checkout of file.txt had finished before the
+		// object format could be checked.
+		expect(@([NSFileManager.defaultManager fileExistsAtPath:destinationURL.path])).to(beFalsy());
+	});
+
+	it(@"should be refused by +cloneFromURL:toWorkingDirectory:options:error:transferProgressBlock:, emptying an existing destination so that it can be cloned into again", ^{
+		NSURL *destinationURL = [QuickSpec.current.tempDirectoryFileURL URLByAppendingPathComponent:@"sha256-clone-existing"];
+		NSError *error = nil;
+		BOOL created = [NSFileManager.defaultManager createDirectoryAtURL:destinationURL withIntermediateDirectories:YES attributes:nil error:&error];
+		expect(@(created)).to(beTruthy());
+
+		GTRepository *repo = [GTRepository cloneFromURL:repoURL toWorkingDirectory:destinationURL options:nil error:&error transferProgressBlock:nil];
+		expect(repo).to(beNil());
+		expect(error.domain).to(equal(GTGitErrorDomain));
+		expect(@(error.code)).to(equal(@(GIT_ENOTSUPPORTED)));
+
+		// Outside expect(), whose block would get its own copy of isDirectory.
+		BOOL isDirectory = NO;
+		BOOL exists = [NSFileManager.defaultManager fileExistsAtPath:destinationURL.path isDirectory:&isDirectory];
+		expect(@(exists)).to(beTruthy());
+		expect(@(isDirectory)).to(beTruthy());
+		expect([NSFileManager.defaultManager contentsOfDirectoryAtPath:destinationURL.path error:NULL]).to(beEmpty());
+
+		// A leftover checkout would make libgit2 refuse this with "exists and
+		// is not an empty directory".
+		error = nil;
+		GTRepository *retry = [GTRepository cloneFromURL:QuickSpec.current.bareFixtureRepository.gitDirectoryURL toWorkingDirectory:destinationURL options:nil error:&error transferProgressBlock:nil];
+		expect(retry).notTo(beNil());
+		expect(error).to(beNil());
 	});
 });
 

@@ -204,6 +204,22 @@ static BOOL GTRepositoryCheckReinitialization(NSString *gitDirectory, NSString *
 	return NO;
 }
 
+// Removes what a clone into path wrote, as git_clone() does when a clone
+// fails (git_futils_rmdir_r()): path itself if the clone created it, or else
+// only its contents, since git_clone() accepts an existing directory only if
+// it is empty. Errors are ignored, as libgit2 ignores them.
+static void GTRemoveRefusedClone(NSString *path, BOOL keepDirectory) {
+	NSFileManager *fileManager = NSFileManager.defaultManager;
+	if (!keepDirectory) {
+		[fileManager removeItemAtPath:path error:NULL];
+		return;
+	}
+
+	for (NSString *name in [fileManager contentsOfDirectoryAtPath:path error:NULL]) {
+		[fileManager removeItemAtPath:[path stringByAppendingPathComponent:name] error:NULL];
+	}
+}
+
 + (instancetype)initializeEmptyRepositoryAtFileURL:(NSURL *)localFileURL options:(NSDictionary *)optionsDict error:(NSError **)error {
 	if (!localFileURL.isFileURL || localFileURL.path == nil) {
 		if (error != NULL) *error = [NSError errorWithDomain:NSCocoaErrorDomain code:NSFileWriteUnsupportedSchemeError userInfo:@{ NSLocalizedDescriptionKey: NSLocalizedString(@"Invalid file path URL to initialize repository.", @"") }];
@@ -460,14 +476,25 @@ struct GTRemoteCreatePayload {
 	} else {
 		remoteURL = originURL.absoluteString.UTF8String;
 	}
-	const char *workingDirectoryPath = workdirURL.path.fileSystemRepresentation;
+	NSString *workingDirectoryPath = workdirURL.path;
+	// git_clone only clones into a missing or empty directory. Which one it
+	// was decides how to undo the clone below.
+	BOOL destinationExisted = [NSFileManager.defaultManager fileExistsAtPath:workingDirectoryPath];
 	git_repository *repository;
-	int gitError = git_clone(&repository, remoteURL, workingDirectoryPath, &cloneOptions);
+	int gitError = git_clone(&repository, remoteURL, workingDirectoryPath.fileSystemRepresentation, &cloneOptions);
 	if (gitError < GIT_OK) {
 		if (error != NULL) *error = [NSError git_errorFor:gitError description:@"Failed to clone repository from %@ to %@", originURL, workdirURL];
 		return nil;
 	}
-	if (!GTRepositoryEnsureSupportedObjectFormat(repository, error)) return nil;
+	// libgit2 learns the remote's object format only once it has connected,
+	// and there's no callback between that and the fetch, so a SHA-256
+	// repository can only be refused once it is cloned. Undo the clone the
+	// way libgit2 undoes a failed one, so the destination can be cloned into
+	// again.
+	if (!GTRepositoryEnsureSupportedObjectFormat(repository, error)) {
+		GTRemoveRefusedClone(workingDirectoryPath, destinationExisted);
+		return nil;
+	}
 
 	return [[self alloc] initWithGitRepository:repository];
 }
