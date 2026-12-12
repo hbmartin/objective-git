@@ -26,7 +26,7 @@ function setup_build_environment ()
     # directly (ie not from an Xcode proj)
     if [ -z "${IPHONEOS_DEPLOYMENT_TARGET}" ]
     then
-        IPHONEOS_DEPLOYMENT_TARGET="12.0"
+        IPHONEOS_DEPLOYMENT_TARGET="15.0"
     fi
 
     # Each slice is a "<platform>:<arch>" pair. An XCFramework can carry a

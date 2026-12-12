@@ -17,7 +17,7 @@ At a glance:
 | Architectures | x86_64 + arm64 | arm64 only |
 | iOS dependencies | fat static libraries | XCFrameworks (device + simulator slices) |
 | libgit2 init failure | silently ignored | logged, then `abort()` |
-| Deployment targets | iOS 12.0 / macOS 13.0 | unchanged |
+| Deployment targets | iOS 12.0 / macOS 13.0 | iOS 15.0 / macOS 13.0 |
 
 ## 1. Platform and packaging changes
 
@@ -35,6 +35,13 @@ All targets now build exclusively for arm64 (`VALID_ARCHS = arm64`, with
 If your app still ships a universal (x86_64 + arm64) binary, you will need
 to either drop the Intel slice or stay on the previous fork for that
 configuration.
+
+### iOS 15.0 minimum
+
+The iOS framework and its prebuilt dependencies now target iOS 15.0 (was
+12.0), the oldest version Xcode 27 can build for. Apps that still support
+iOS 12–14 need to stay on an older release. The macOS minimum is unchanged
+at 13.0.
 
 ### iOS dependencies are XCFrameworks
 
