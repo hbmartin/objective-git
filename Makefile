@@ -6,6 +6,7 @@
 #
 #   deps      "script/bootstrap" and "script/update_libgit2"
 #   test      "Test project" (commented out in CI for now)
+#   check-headers  "Check public headers"
 #   archive   "Archive project"
 #
 # Override the architecture on an Intel Mac or for a cross build:
@@ -41,7 +42,7 @@ MAKEFILE := $(firstword $(MAKEFILE_LIST))
 MAP_WIDTH := 24
 
 .PHONY: help map git-submodule-sync git-submodule-check deps bootstrap \
-	libgit2-clean build test archive clean git-clean-dry-run
+	libgit2-clean build test check-headers archive clean git-clean-dry-run
 
 help: ## Show this help
 	@grep -hE '^[A-Za-z][A-Za-z0-9_.-]*:.*## ' $(MAKEFILE_LIST) \
@@ -115,6 +116,14 @@ build: git-submodule-check ## Build the macOS framework
 
 test: git-submodule-check ## Run the macOS framework specs
 	$(XCODEBUILD) -destination "$(DESTINATION)" $(RESULT_BUNDLE_ARG) test
+
+# Builds the framework, then compiles its public headers with only -F, as an
+# app linking the built framework would.
+check-headers: build ## Compile the public headers against the built framework alone
+	@products=$$($(XCODEBUILD) -destination "$(DESTINATION)" -showBuildSettings 2>/dev/null \
+		| sed -n 's/^ *BUILT_PRODUCTS_DIR = //p' | head -n 1); \
+	if [ -z "$$products" ]; then echo "check-headers: xcodebuild reported no BUILT_PRODUCTS_DIR" >&2; exit 1; fi; \
+	script/check_framework_headers "$$products/ObjectiveGit.framework"
 
 archive: git-submodule-check ## Build a release archive of the macOS framework
 	$(XCODEBUILD) archive

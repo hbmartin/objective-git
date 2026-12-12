@@ -109,6 +109,9 @@ int GTMergeHeadEntriesCallback(const git_oid *oid, void *payload) {
 		// Fast-forward branch
 		NSString *message = [NSString stringWithFormat:@"merge %@: Fast-forward", branch.name];
 		GTReference *reference = [localBranch.reference referenceByUpdatingTarget:remoteCommit.SHA message:message error:error];
+		if (reference == nil) {
+			return NO;
+		}
 		BOOL checkoutSuccess = [self checkoutReference:reference options:[GTCheckoutOptions checkoutOptionsWithStrategy:GTCheckoutStrategyForce] error:error];
 		return checkoutSuccess;
 	} else if (analysis & GTMergeAnalysisNormal) {

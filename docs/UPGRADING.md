@@ -59,6 +59,16 @@ Because XCFrameworks keep device and simulator slices separate:
   `IOS_SLICES="iphoneos:arm64 iphonesimulator:arm64"` (that value is the
   default).
 
+### Public headers need only the framework search path
+
+The public headers import libgit2's headers relative to the framework
+(`#import "git2/oid.h"`), so an app that links the built framework compiles
+`#import <ObjectiveGit/ObjectiveGit.h>`, `@import ObjectiveGit` or any single
+header with nothing more than the framework search path. If you added
+`ObjectiveGit.framework/Headers` to your header search paths to work around
+`'git2/...' file not found` errors, you can remove it. `make check-headers`
+checks this against a fresh build.
+
 ## 2. Compile-time API changes
 
 ### Transfer-progress blocks use `git_indexer_progress`
@@ -155,7 +165,17 @@ API needs no changes; code touching the raw handle must rename the
   opts out of the `.git` suffix. libgit2 2.0 removed the underlying
   `GIT_REPOSITORY_INIT_NO_DOTGIT_DIR` flag, so ObjectiveGit implements it
   itself; as before, a non-bare repository with that flag but no working
-  directory fails to initialize.
+  directory fails to initialize. Because the git directory stays at
+  `<fileURL>/.git`, a relative working directory still resolves from there,
+  and `GTRepositoryInitWithoutReinitializing` still refuses a repository that
+  already exists at `<fileURL>/.git`.
+- SHA-256 repositories are refused. libgit2 2.0 can open them, but
+  ObjectiveGit still treats object IDs as SHA-1, so opening, initializing or
+  cloning one fails with a `GIT_ENOTSUPPORTED` error, much as libgit2 1.9
+  refused them. A refused clone leaves the cloned directory on disk.
+  `-initWithGitRepository:` frees a SHA-256 repository it is handed and returns
+  nil. `GTOID` itself now handles both kinds of ID: `-SHA` returns all 64
+  characters of a SHA-256 ID, and a 64-character string parses as SHA-256.
 
 ## 3. Runtime behavior changes
 
@@ -233,15 +253,21 @@ release binary:
 
 - `script/bootstrap` then `script/update_libgit2` (macOS) or
   `script/update_libgit2_ios` (iOS) as before, or `make deps`. Builds are
-  cached; the macOS cache key covers the libgit2 submodule revision, its
-  working-tree state, the host architecture and the build script, so stale
-  artifacts from the previous fork are rebuilt automatically.
+  cached; the macOS cache key covers the libgit2 submodule revision and the
+  content of every local change in it, the host architecture, the build
+  scripts, and the cmake, C compiler, macOS SDK and Homebrew libssh2
+  versions, so stale artifacts from the previous fork are rebuilt
+  automatically.
 - The iOS OpenSSL, libssh2 and libgit2 builds are cached the same way, in
   `External/build/<library>.stamp`. Each key covers the library's submodule
-  revision and working-tree state, the build scripts, the slices, the
-  deployment target, the iOS SDK and the Xcode build, plus the recorded
-  build of the libraries it links, so rebuilding OpenSSL also rebuilds
-  libssh2 and libgit2. The first run after upgrading rebuilds all three.
+  revision and the content of every local change in it, the build scripts,
+  the slices, the deployment target, the iOS SDK, the Xcode build and cmake,
+  plus the recorded build of the libraries it links, so rebuilding OpenSSL
+  also rebuilds libssh2 and libgit2. The first run after upgrading rebuilds
+  all three.
+- Because the keys hash the content of local changes rather than listing
+  the changed files, every edit to a dependency's checkout triggers a
+  rebuild, including another edit to a file that was already modified.
 - The macOS static libgit2 is built with pthreads, SecureTransport HTTPS,
   and libssh2 SSH (`-DUSE_SSH=libssh2`); Homebrew `libssh2` is required on
   the host.

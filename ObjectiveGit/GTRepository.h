@@ -35,10 +35,10 @@
 #import <ObjectiveGit/GTReference.h>
 #import <ObjectiveGit/GTFilterList.h>
 #import <ObjectiveGit/GTCheckoutOptions.h>
-#import <git2/checkout.h>
-#import <git2/repository.h>
-#import <git2/transport.h>
-#import <git2/sys/transport.h>
+#import "git2/checkout.h"
+#import "git2/repository.h"
+#import "git2/transport.h"
+#import "git2/sys/transport.h"
 
 @class GTBlob;
 @class GTCommit;
@@ -229,7 +229,10 @@ typedef NS_ENUM(NSInteger, GTRepositoryStateType) {
 ///              management of this object, so it must not be freed elsewhere
 ///              after this method is invoked. This must not be nil.
 ///
-/// Returns an initialized GTRepository, or nil if an erroe occurred.
+/// ObjectiveGit doesn't support SHA-256 repositories yet. Given one, this
+/// frees it and returns nil.
+///
+/// Returns an initialized GTRepository, or nil if an error occurred.
 - (instancetype _Nullable)initWithGitRepository:(git_repository *)repository NS_DESIGNATED_INITIALIZER;
 
 /// The underlying `git_repository` object.

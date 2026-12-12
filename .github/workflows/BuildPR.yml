@@ -75,6 +75,8 @@ jobs:
           name: UnitTestResults-${{ matrix.abi }}.xcresult
           path: UnitTestResults-${{ matrix.abi }}.xcresult
           retention-days: ${{ github.event_name == 'pull_request' && 7 || 90 }}
+      - name: Check public headers
+        run: make check-headers ARCH=${{ matrix.abi }}
       - name: Test credential & security cases under ASan/UBSan
         run: |
           xcodebuild -workspace ObjectiveGitFramework.xcworkspace \

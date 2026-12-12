@@ -181,6 +181,33 @@ describe(@"pull", ^{
 				.to(equal([[remoteRepo headReferenceWithError:NULL] OID]));
 		});
 
+		/// Fast-forward onto a branch that can't be updated
+		///
+		/// A failed ref update must come back as an error, not reach checkout
+		/// with a nil reference.
+		it(@"returns an error when the branch to fast-forward is locked", ^{
+			GTCommit *commit = [localRepo lookUpObjectByRevParse:@"HEAD^" error:&error];
+			BOOL success = [localRepo resetToCommit:commit resetType:GTRepositoryResetTypeHard error:&error];
+			expect(@(success)).to(beTruthy());
+			expect(error).to(beNil());
+
+			GTBranch *masterBranch = localBranchWithName(@"master", localRepo);
+			GTOID *masterOID = [[masterBranch targetCommitWithError:NULL] OID];
+			expect(masterOID).notTo(beNil());
+
+			NSURL *lockURL = [localRepo.gitDirectoryURL URLByAppendingPathComponent:@"refs/heads/master.lock"];
+			expect(@([NSData.data writeToURL:lockURL atomically:NO])).to(beTruthy());
+
+			BOOL result = [localRepo pullBranch:masterBranch fromRemote:remote withOptions:nil error:&error progress:NULL];
+			expect(@(result)).to(beFalsy());
+			expect(error).notTo(beNil());
+
+			[NSFileManager.defaultManager removeItemAtURL:lockURL error:NULL];
+
+			masterBranch = localBranchWithName(@"master", localRepo);
+			expect([[masterBranch targetCommitWithError:NULL] OID]).to(equal(masterOID));
+		});
+
 		/// Normal Merge
 		it(@"merges the upstream changes", ^{
 			// 3 commits

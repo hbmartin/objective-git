@@ -27,10 +27,10 @@
 }
 
 - (NSString *)SHA {
+	// git_oid_tostr_s writes the full ID for the OID's type: 40 hex
+	// characters for SHA-1, 64 for SHA-256.
 	char *SHA = git_oid_tostr_s(self.git_oid);
-	NSString *str = [[NSString alloc] initWithBytes:SHA
-                                             length:GIT_OID_SHA1_HEXSIZE
-                                           encoding:NSUTF8StringEncoding];
+	NSString *str = (SHA != NULL ? [[NSString alloc] initWithUTF8String:SHA] : nil);
 	NSAssert(str != nil, @"Failed to create SHA string");
 	return str;
 }
@@ -70,7 +70,14 @@
 	self = [super init];
 	if (self == nil) return nil;
 	
-	int status = git_oid_fromstr(&_git_oid, string);
+	// A full SHA-256 ID is exactly 64 hex characters. Anything else is parsed
+	// as SHA-1, as before, which reads the first 40 characters.
+	int status;
+	if (strlen(string) == GIT_OID_SHA256_HEXSIZE) {
+		status = git_oid_from_string(&_git_oid, string, GIT_OID_SHA256);
+	} else {
+		status = git_oid_fromstr(&_git_oid, string);
+	}
 	if (status != GIT_OK) {
 		if (error != NULL) {
 			*error = [NSError git_errorFor:status description:@"Failed to convert string '%s' to object id", string];
@@ -109,7 +116,8 @@
 
 - (NSUInteger)hash {
 	// Hash the raw OID.
-	NSData *data = [[NSData alloc] initWithBytesNoCopy:_git_oid.id length:GIT_OID_SHA1_SIZE freeWhenDone:NO];
+	NSUInteger length = (_git_oid.type == GIT_OID_SHA256 ? GIT_OID_SHA256_SIZE : GIT_OID_SHA1_SIZE);
+	NSData *data = [[NSData alloc] initWithBytesNoCopy:_git_oid.id length:length freeWhenDone:NO];
 	return data.hash;
 }
 

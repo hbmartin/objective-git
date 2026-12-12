@@ -24,7 +24,7 @@
 //
 
 #import <ObjectiveGit/GTObject.h>
-#import <git2/oid.h>
+#import "git2/oid.h"
 
 @class GTOID;
 @class GTReflog;
