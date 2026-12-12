@@ -168,7 +168,13 @@ API needs no changes; code touching the raw handle must rename the
   directory fails to initialize. Because the git directory stays at
   `<fileURL>/.git`, a relative working directory still resolves from there,
   and `GTRepositoryInitWithoutReinitializing` still refuses a repository that
-  already exists at `<fileURL>/.git`.
+  already exists at `<fileURL>/.git`. If `<fileURL>` already *is* a git
+  directory (from `git init --separate-git-dir`,
+  `GTRepositoryInitWithoutDotGit`, or ObjectiveGit built against libgit2 2.0
+  without these rules), it is reinitialized in place, or refused with
+  `GTRepositoryInitWithoutReinitializing`. libgit2 1.9 instead created a
+  second, empty repository inside it at `<fileURL>/.git` and pointed the
+  working directory there.
 - SHA-256 repositories are refused. libgit2 2.0 can open them, but
   ObjectiveGit still treats object IDs as SHA-1, so opening, initializing or
   cloning one fails with a `GIT_ENOTSUPPORTED` error, much as libgit2 1.9

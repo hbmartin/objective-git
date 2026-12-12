@@ -134,6 +134,16 @@ BOOL GTRepositoryEnsureSupportedObjectFormat(git_repository *repository, NSError
 
 #pragma mark API
 
+// Whether path is itself a git directory, as opposed to a working directory
+// that holds one. With a NULL out, libgit2 only checks the path; it skips
+// loading config and ownership checks.
+static BOOL GTPathIsGitDirectory(NSString *path) {
+	int gitError = git_repository_open_ext(NULL, path.fileSystemRepresentation, GIT_REPOSITORY_OPEN_NO_SEARCH | GIT_REPOSITORY_OPEN_NO_DOTGIT, NULL);
+	// Don't leave "could not find repository" behind for later errors.
+	if (gitError != GIT_OK) git_error_clear();
+	return gitError == GIT_OK;
+}
+
 + (instancetype)initializeEmptyRepositoryAtFileURL:(NSURL *)localFileURL options:(NSDictionary *)optionsDict error:(NSError **)error {
 	if (!localFileURL.isFileURL || localFileURL.path == nil) {
 		if (error != NULL) *error = [NSError errorWithDomain:NSCocoaErrorDomain code:NSFileWriteUnsupportedSchemeError userInfo:@{ NSLocalizedDescriptionKey: NSLocalizedString(@"Invalid file path URL to initialize repository.", @"") }];
@@ -163,11 +173,19 @@ BOOL GTRepositoryEnsureSupportedObjectFormat(git_repository *repository, NSError
 	//   the git directory at <path>/.git;
 	// - GTRepositoryInitWithoutDotGit without a working directory cannot pick
 	//   one for a non-bare repository, and fails as it used to.
+	// Unlike libgit2 1.9, a <path> that already is a git directory (from
+	// `git init --separate-git-dir`, GTRepositoryInitWithoutDotGit, or libgit2
+	// 2.0 without these rules) is passed on unchanged. libgit2 then
+	// reinitializes it in place, or refuses with GIT_EEXISTS under
+	// GTRepositoryInitWithoutReinitializing, instead of creating a second
+	// repository inside it and pointing the working directory there.
 	NSString *repositoryPath = localFileURL.path;
 	BOOL hasDotGit = [repositoryPath.lastPathComponent isEqualToString:@".git"];
 	if (!bare && !hasDotGit) {
 		if (options.workdir_path != NULL && !withoutDotGit) {
-			repositoryPath = [repositoryPath stringByAppendingPathComponent:@".git"];
+			if (!GTPathIsGitDirectory(repositoryPath)) {
+				repositoryPath = [repositoryPath stringByAppendingPathComponent:@".git"];
+			}
 		} else if (options.workdir_path == NULL && withoutDotGit) {
 			git_error_set_str(GIT_ERROR_REPOSITORY, "cannot pick working directory for non-bare repository that isn't a '.git' directory");
 			if (error != NULL) *error = [NSError git_errorFor:GIT_ERROR description:@"Failed to initialize empty repository at URL %@.", localFileURL];
