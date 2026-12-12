@@ -44,12 +44,13 @@ describe(@"libgit", ^{
 });
 
 describe(@"version and backends", ^{
-	it(@"reports libgit2 1.9.4", ^{
+	it(@"reports libgit2 2.0.0-rc.1", ^{
 		int major = 0, minor = 0, rev = 0;
 		git_libgit2_version(&major, &minor, &rev);
-		expect(@(major)).to(equal(@1));
-		expect(@(minor)).to(equal(@9));
-		expect(@(rev)).to(equal(@4));
+		expect(@(major)).to(equal(@2));
+		expect(@(minor)).to(equal(@0));
+		expect(@(rev)).to(equal(@0));
+		expect(@(git_libgit2_prerelease())).to(equal(@"rc.1"));
 	});
 
 	it(@"uses the pthread threads backend", ^{

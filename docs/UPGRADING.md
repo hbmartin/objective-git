@@ -1,17 +1,19 @@
 # Upgrading from the previous fork
 
 This guide covers migrating from the previous fork of ObjectiveGit (the
-`gitx/objective-git` lineage, up to commit `85e73a6a`) to this fork. The
-headline change is the upgrade of the bundled libgit2 from **0.28.5 to
-1.9.4**, along with a move to Apple Silicon–only builds, XCFramework
-packaging for the iOS dependencies, and a round of defensive hardening at
-the libgit2 boundary.
+`gitx/objective-git` lineage, up to commit `85e73a6a`) to this fork. This
+fork is now rebased onto current `gitx/objective-git` master, so it
+includes upstream's own work since `85e73a6a` as well as the fork's
+changes. The headline change is the upgrade of the bundled libgit2 from
+**0.28.5 to 2.0.0-rc.1** (which brings native reftable support), along
+with a move to Apple Silicon–only builds, XCFramework packaging for the iOS
+dependencies, and a round of defensive hardening at the libgit2 boundary.
 
 At a glance:
 
 | Area | Before (`85e73a6a`) | Now |
 | --- | --- | --- |
-| libgit2 | 0.28.5 | 1.9.4 |
+| libgit2 | 0.28.5 | 2.0.0-rc.1 |
 | Architectures | x86_64 + arm64 | arm64 only |
 | iOS dependencies | fat static libraries | XCFrameworks (device + simulator slices) |
 | libgit2 init failure | silently ignored | logged, then `abort()` |
@@ -111,15 +113,15 @@ non-nil.
 libgit2 renamed `git_cred` to `git_credential` and `git_credtype_t` to
 `git_credential_t`. Accordingly:
 
-- `-[GTCredential git_cred]` now returns `git_credential *` (the method
-  name is unchanged).
+- `-[GTCredential git_cred]` is renamed to `-[GTCredential git_credential]`
+  and returns `git_credential *`.
 - `GTCredentialAcquireCallback` takes `git_credential **`.
 - The `GTCredentialType` enum cases keep their names and raw values; only
   the underlying constants changed (`GIT_CREDTYPE_*` → `GIT_CREDENTIAL_*`).
 
 Code that only uses the `GTCredential` / `GTCredentialProvider` Objective-C
-API needs no changes; only code touching the raw `git_cred` type must
-rename it.
+API needs no changes; only code touching the raw handle must switch to the
+`git_credential` type and selector.
 
 ### Smaller signature changes
 
@@ -132,9 +134,14 @@ rename it.
   receiver's storage and must never be passed to `git_buf_dispose()`.
   `+[NSData git_dataWithBuffer:]` now copies the buffer's contents and
   disposes/resets the source buffer for you.
-- `GIT_TRANSPORTFLAGS_NONE` was removed from libgit2's public headers;
-  ObjectiveGit defines it locally, so `GTTransportFlagsNone` keeps working
-  with no changes on your side.
+- `GIT_TRANSPORTFLAGS_NONE` was removed from libgit2's public headers, and
+  with it `GTTransportFlags`, `GTTransportFlagsNone` and the
+  `GTRepositoryCloneOptionsTransportFlags` clone option. The only value it
+  ever had was "none", so delete the option from your clone options
+  dictionary.
+- `GTRepositoryInitWithoutDotGit` is deprecated and has no effect: libgit2
+  2.0 dropped `GIT_REPOSITORY_INIT_NO_DOTGIT_DIR`, and the same behavior is
+  now implied when a separate working directory path is set.
 
 ## 3. Runtime behavior changes
 
@@ -166,20 +173,21 @@ now handles one-sided conflicts: each path is taken from "ours", falling
 back to "theirs", then to the ancestor. Previously the code assumed "ours"
 always existed, which is not true for delete conflicts.
 
-### Reimplemented `NSData` helpers
+### `NSData` helpers
 
-`-[NSData git_isBinary]` and `-[NSData git_containsNUL]` no longer call
-libgit2 (the underlying APIs were removed from libgit2's public surface).
-They are reimplemented locally with the same heuristics, so results are
-unchanged, including for empty data.
+The `git_buf` helpers these methods relied on were removed from libgit2's
+public surface. `-[NSData git_isBinary]` now calls libgit2's public
+`git_blob_data_is_binary` (the same heuristic), and
+`-[NSData git_containsNUL]` scans the bytes locally. Results are unchanged,
+including for empty data.
 
 ## 4. If you call libgit2 directly
 
 ObjectiveGit deliberately exposes raw libgit2 handles
 (`-[GTRepository git_repository]`, `-[GTObject git_object]`, etc.) and its
 headers import libgit2's. Any code of yours using those handles is now
-compiled against **libgit2 1.9**, which renamed a large part of the API
-after 0.28. Renames you are most likely to hit:
+compiled against **libgit2 2.0.0-rc.1**; the 1.x series renamed a large
+part of the API after 0.28. Renames you are most likely to hit:
 
 | libgit2 0.28 | libgit2 1.x |
 | --- | --- |
@@ -202,7 +210,7 @@ defined), so much legacy code will keep compiling — but the old names are
 gone from the primary headers and can be removed upstream at any time, so
 migrate as you touch each call site. For the full story, see the upstream
 release notes in the libgit2 repository (`docs/changelog.md`, versions
-1.0 through 1.9).
+1.0 through 2.0).
 
 ## 5. Building from source and running tests
 
@@ -210,14 +218,14 @@ Only relevant if you build the framework yourself rather than consuming a
 release binary:
 
 - `script/bootstrap` then `script/update_libgit2` (macOS) or
-  `script/update_libgit2_ios` (iOS) as before. Builds are cached; the cache
-  key now includes the architecture, deployment target, and toolchain
-  versions, so stale artifacts from the previous fork are rebuilt
-  automatically.
+  `script/update_libgit2_ios` (iOS) as before, or `make deps`. Builds are
+  cached; the macOS cache key covers the libgit2 submodule revision, its
+  working-tree state, the host architecture and the build script, so stale
+  artifacts from the previous fork are rebuilt automatically.
 - The macOS static libgit2 is built with pthreads, SecureTransport HTTPS,
   and libssh2 SSH (`-DUSE_SSH=libssh2`); Homebrew `libssh2` is required on
   the host.
-- The test-fixture archive (`ObjectiveGitTests/fixtures/fixtures.zip`) was
-  repacked without absolute symlinks; regenerate fixtures the same way if
-  you modify them, or the upgraded SSZipArchive used by the test suite will
-  refuse to extract them.
+- The test-fixture archive (`ObjectiveGitTests/fixtures/fixtures.zip`) no
+  longer contains symlinks that point outside the archive; keep it that way
+  if you modify it, or the upgraded SSZipArchive used by the test suite will
+  refuse to extract it.
