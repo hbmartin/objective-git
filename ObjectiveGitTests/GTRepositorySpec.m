@@ -125,6 +125,48 @@ describe(@"+initializeEmptyRepositoryAtFileURL:options:error: git directory plac
 		expect(@(repo.bare)).to(beTruthy());
 		expect(resolvedPath(repo.gitDirectoryURL)).to(equal(resolvedPath(repoURL)));
 	});
+
+	it(@"should not reinitialize <path>/.git when given a working directory and GTRepositoryInitWithoutReinitializing", ^{
+		NSURL *repoURL = [baseURL URLByAppendingPathComponent:@"existing"];
+
+		NSError *error = nil;
+		GTRepository *existing = [GTRepository initializeEmptyRepositoryAtFileURL:repoURL options:nil error:&error];
+		expect(existing).notTo(beNil());
+		expect(error).to(beNil());
+
+		NSURL *workdirURL = [baseURL URLByAppendingPathComponent:@"existing-checkout"];
+		NSDictionary *options = @{
+			GTRepositoryInitOptionsFlags: @(GTRepositoryInitWithoutReinitializing | GTRepositoryInitCreatingIntermediateDirectories),
+			GTRepositoryInitOptionsWorkingDirectoryPath: workdirURL.path,
+		};
+		GTRepository *repo = [GTRepository initializeEmptyRepositoryAtFileURL:repoURL options:options error:&error];
+		expect(repo).to(beNil());
+		expect(error).notTo(beNil());
+
+		// libgit2 2.0 alone would have treated <path> as the git directory,
+		// found no repository there, and written a second repository's files
+		// beside the existing .git.
+		for (NSString *name in @[ @"HEAD", @"config", @"objects", @"refs" ]) {
+			NSString *path = [repoURL URLByAppendingPathComponent:name].path;
+			expect(@([NSFileManager.defaultManager fileExistsAtPath:path])).to(beFalsy());
+		}
+	});
+
+	it(@"should resolve a relative working directory from <path>/.git", ^{
+		NSURL *repoURL = [baseURL URLByAppendingPathComponent:@"relative-workdir"];
+		NSDictionary *options = @{
+			GTRepositoryInitOptionsFlags: @(GTRepositoryInitCreatingIntermediateDirectories),
+			GTRepositoryInitOptionsWorkingDirectoryPath: @"../checkout",
+		};
+
+		NSError *error = nil;
+		GTRepository *repo = [GTRepository initializeEmptyRepositoryAtFileURL:repoURL options:options error:&error];
+		expect(repo).notTo(beNil());
+		expect(error).to(beNil());
+
+		expect(resolvedPath(repo.gitDirectoryURL)).to(equal(resolvedPath([repoURL URLByAppendingPathComponent:@".git"])));
+		expect(resolvedPath(repo.fileURL)).to(equal(resolvedPath([repoURL URLByAppendingPathComponent:@"checkout"])));
+	});
 });
 
 describe(@"SHA-256 repositories", ^{
