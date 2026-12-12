@@ -269,8 +269,9 @@ release binary:
   revision and the content of every local change in it, the build scripts,
   the slices, the deployment target, the iOS SDK, the Xcode build and cmake,
   plus the recorded build of the libraries it links, so rebuilding OpenSSL
-  also rebuilds libssh2 and libgit2. The first run after upgrading rebuilds
-  all three.
+  also rebuilds libssh2 and libgit2. libgit2's key also covers
+  `script/pkg-config-static` and the pkg-config version, since they decide
+  which libssh2 it finds. The first run after upgrading rebuilds all three.
 - Because the keys hash the content of local changes rather than listing
   the changed files, every edit to a dependency's checkout triggers a
   rebuild, including another edit to a file that was already modified.

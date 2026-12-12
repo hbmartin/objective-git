@@ -9,7 +9,15 @@ source "${SCRIPT_DIR}/ios_build_functions.sh"
 function setup ()
 {
     LIBRARY_NAME="libgit2"
-    BUILD_KEY=$(ios_build_key External/libgit2 libssh2) || BUILD_KEY=''
+    # pkg-config-static, and the pkg-config it runs, decide which libssh2 and
+    # OpenSSL libgit2's cmake finds, so both are inputs to this build too.
+    # Without pkg-config, cmake falls back to find_package(LibSSH2), so a
+    # missing pkg-config is recorded as empty rather than failing the key.
+    BUILD_KEY=$(
+        ios_build_key External/libgit2 libssh2 &&
+        git hash-object "${SCRIPT_DIR}/pkg-config-static" &&
+        echo "pkg-config=$(pkg-config --version 2>/dev/null)"
+    ) || BUILD_KEY=''
 
     if [ -d "${INSTALL_PATH}/libgit2.xcframework" ] && \
        ios_build_is_current "${LIBRARY_NAME}" "${BUILD_KEY}" libgit2.a
