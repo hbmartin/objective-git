@@ -136,7 +136,7 @@ Note that the iOS dependencies (libgit2, libssh2, OpenSSL) are built as XCFramew
   git submodule add https://github.com/libgit2/objective-git.git External/ObjectiveGit
   ```
 
-1. Run `script/bootstrap`.
+1. Run `script/bootstrap`. For iOS, also run `make deps-ios`: Xcode needs the iOS libraries' XCFrameworks on disk before it can plan a build.
 1. Drag the `ObjectiveGitFramework.xcodeproj` file into the Project Navigator pane of your project.
 1. Add `ObjectiveGit-Mac` or `ObjectiveGit-iOS` as a target dependency of your application, depending on platform.
 1. Link your application with `ObjectiveGit.framework`.

@@ -91,5 +91,7 @@ jobs:
         with:
           xcode-version: 26.3
       - run: script/bootstrap
+      - name: Build iOS dependencies
+        run: make deps-ios
       - name: Check iOS public headers
         run: make check-headers-ios
