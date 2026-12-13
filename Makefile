@@ -7,6 +7,7 @@
 #   deps      "script/bootstrap" and "script/update_libgit2"
 #   test      "Test project" (commented out in CI for now)
 #   check-headers  "Check public headers"
+#   deps-ios  "Build iOS dependencies" (the ios-headers job)
 #   check-headers-ios  "Check iOS public headers" (the ios-headers job)
 #   archive   "Archive project"
 #
@@ -52,7 +53,7 @@ MAKEFILE := $(firstword $(MAKEFILE_LIST))
 MAP_WIDTH := 24
 
 .PHONY: help map git-submodule-sync git-submodule-check deps bootstrap \
-	libgit2-clean build test check-headers check-headers-ios archive clean \
+	libgit2-clean build test check-headers deps-ios check-headers-ios archive clean \
 	git-clean-dry-run
 
 help: ## Show this help
@@ -136,9 +137,18 @@ check-headers: build ## Compile the public headers against the built framework a
 	if [ -z "$$products" ]; then echo "check-headers: xcodebuild reported no BUILT_PRODUCTS_DIR" >&2; exit 1; fi; \
 	script/check_framework_headers "$$products/ObjectiveGit.framework"
 
+# OpenSSL, libssh2 and libgit2 for iOS, built into External/build as the iOS
+# target's script phases would build them. Xcode reads the XCFrameworks when
+# it plans a build, before any phase runs, so in a fresh checkout an iOS
+# build fails until they exist. Each script skips a build that is current.
+deps-ios: git-submodule-check ## Build OpenSSL, libssh2 and libgit2 for iOS
+	script/update_libssl_ios
+	script/update_libssh2_ios
+	script/update_libgit2_ios
+
 # The same check for the iOS framework, built for the simulator and for
 # devices in turn.
-check-headers-ios: git-submodule-check ## Build the iOS framework for simulator and device, and check its public headers
+check-headers-ios: deps-ios ## Build the iOS framework for simulator and device, and check its public headers
 	@for destination in $(IOS_DESTINATIONS); do \
 		echo "check-headers-ios: building for $$destination"; \
 		$(IOS_XCODEBUILD) -destination "$$destination" build || exit 1; \
