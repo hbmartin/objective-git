@@ -52,10 +52,11 @@ submodule_state_key() {
     if [ -n "$_submodule_key_untracked" ]; then
         printf '%s\n' "$_submodule_key_untracked" |
             while IFS= read -r _submodule_key_path; do
+                # printf, not echo: sh's echo may expand backslashes.
                 if [ -x "$_submodule_key_dir/$_submodule_key_path" ]; then
-                    echo "x $_submodule_key_path"
+                    printf 'x %s\n' "$_submodule_key_path"
                 else
-                    echo "- $_submodule_key_path"
+                    printf -- '- %s\n' "$_submodule_key_path"
                 fi
             done
         printf '%s\n' "$_submodule_key_untracked" |

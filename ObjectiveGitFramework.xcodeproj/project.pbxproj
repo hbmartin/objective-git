@@ -1430,7 +1430,7 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 			shellPath = /bin/sh;
-			shellScript = "\"${SRCROOT}/script/rewrite_framework_header_includes\" \"${TARGET_BUILD_DIR}/${PUBLIC_HEADERS_FOLDER_PATH}\" \"${PRODUCT_NAME}\"\n";
+			shellScript = "# Builds from before the \"Copy git2 Headers again\" phase was removed left\n# copies of the git2 headers in Headers/git2/sys/git2. Xcode normally\n# deletes them as stale; if it didn't, includes would resolve to them.\nrm -rf \"${TARGET_BUILD_DIR}/${PUBLIC_HEADERS_FOLDER_PATH}/git2/sys/git2\"\n\"${SRCROOT}/script/rewrite_framework_header_includes\" \"${TARGET_BUILD_DIR}/${PUBLIC_HEADERS_FOLDER_PATH}\" \"${PRODUCT_NAME}\"\n";
 		};
 		18DFD0B3F7512A2C7456123E /* Rewrite staged header includes */ = {
 			isa = PBXShellScriptBuildPhase;

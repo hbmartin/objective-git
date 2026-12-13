@@ -18,8 +18,8 @@
 # include folder on the search path. Only the built copies change; the
 # sources keep their quoted includes. Running it again changes nothing.
 #
-# Fails if a quoted include doesn't resolve to a header in the framework,
-# or if any quoted include is left afterwards.
+# Fails if the folder has no headers, if a quoted include doesn't resolve to
+# a header in the framework, or if any quoted include is left afterwards.
 #
 # Usage: script/rewrite_framework_header_includes <framework Headers folder> <framework name>
 
@@ -30,17 +30,26 @@ if [ $# -ne 2 ] || [ ! -d "$1" ] || [ -z "$2" ]; then
     exit 2
 fi
 
-headers=$(cd "$1" && pwd)
+# The physical path: macOS grep -r doesn't descend into a symlinked starting
+# folder, and a macOS framework's Headers is a symlink into Versions.
+headers=$(cd "$1" && pwd -P)
 framework=$2
 
+if [ -z "$(find "${headers}" -name '*.h' -print -quit)" ]; then
+    echo "error: no headers in ${headers}" >&2
+    exit 1
+fi
+
 quoted_include='^[[:space:]]*#[[:space:]]*(include|import)[[:space:]]*"'
-failures=0
+
+work=$(mktemp -d)
+trap 'rm -rf "${work}"' EXIT
 
 # rewrite <header path relative to the Headers folder>
 rewrite() {
-    local file=$1 dir line prefix target rest resolved scratch
+    local file=$1 dir line prefix target rest resolved
+    local scratch="${work}/header"
     dir=$(dirname "${file}")
-    scratch=$(mktemp)
 
     while IFS= read -r line || [ -n "${line}" ]; do
         if [[ ${line} =~ ^([[:space:]]*#[[:space:]]*(include|import)[[:space:]]*)\"([^\"]+)\"(.*)$ ]]; then
@@ -57,8 +66,8 @@ rewrite() {
             fi
 
             if [ -z "${resolved}" ]; then
+                # Left quoted, so the check below fails the run.
                 echo "error: ${headers}/${file}: can't resolve #include \"${target}\" to a header in ${framework}.framework" >&2
-                failures=$((failures + 1))
             else
                 line="${prefix}<${framework}/${resolved}>${rest}"
             fi
@@ -68,7 +77,6 @@ rewrite() {
 
     # Write through the existing file, which keeps its permissions.
     cat "${scratch}" > "${headers}/${file}"
-    rm -f "${scratch}"
 }
 
 while IFS= read -r file; do
@@ -79,9 +87,5 @@ left=$(grep -rnE --include='*.h' "${quoted_include}" "${headers}" || true)
 if [ -n "${left}" ]; then
     echo "error: quoted includes are left in ${headers}:" >&2
     printf '%s\n' "${left}" >&2
-    exit 1
-fi
-
-if [ "${failures}" -ne 0 ]; then
     exit 1
 fi

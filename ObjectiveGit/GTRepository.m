@@ -273,10 +273,12 @@ static void GTRemoveRefusedClone(NSString *path, BOOL keepDirectory) {
 	}
 
 	// Under GTRepositoryInitWithoutReinitializing libgit2 refuses an existing
-	// repository before writing anything. Otherwise, work out the git
-	// directory and working directory libgit2 will use, as
-	// repo_init_directories() does from what we pass it, and check an
-	// existing repository there before libgit2 rewrites it.
+	// repository before changing it, though with
+	// GTRepositoryInitCreatingIntermediateDirectories it may first create a
+	// missing working directory. Otherwise, work out the git directory and
+	// working directory libgit2 will use, as repo_init_directories() does
+	// from what we pass it, and check an existing repository there before
+	// libgit2 rewrites it.
 	if ((initFlags & GTRepositoryInitWithoutReinitializing) == 0) {
 		NSString *givenWorkingDirectory = optionsDict[GTRepositoryInitOptionsWorkingDirectoryPath];
 		NSString *gitDirectory = repositoryPath;
@@ -289,7 +291,10 @@ static void GTRemoveRefusedClone(NSString *path, BOOL keepDirectory) {
 			if (!bare) {
 				if (givenWorkingDirectory == nil) {
 					workingDirectory = gitDirectory.stringByDeletingLastPathComponent;
-				} else if (givenWorkingDirectory.isAbsolutePath) {
+				} else if ([givenWorkingDirectory hasPrefix:@"/"]) {
+					// libgit2 roots only a path that starts with "/"
+					// (git_fs_path_root); -isAbsolutePath would also take
+					// one that starts with "~".
 					workingDirectory = givenWorkingDirectory;
 				} else {
 					// libgit2 resolves a relative working directory from the

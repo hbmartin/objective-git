@@ -215,6 +215,30 @@ describe(@"+initializeEmptyRepositoryAtFileURL:options:error: git directory plac
 		expect(resolvedPath(repo.fileURL)).to(equal(resolvedPath([repoURL URLByAppendingPathComponent:@"checkout"])));
 	});
 
+	it(@"should reinitialize a repository whose relative working directory starts with ~", ^{
+		// libgit2 roots only a path that starts with "/", so it resolves
+		// "~wd" from the git directory, as it would "wd". Foundation's
+		// -isAbsolutePath would call it absolute.
+		NSURL *repoURL = [baseURL URLByAppendingPathComponent:@"tilde-workdir"];
+		NSURL *workdirURL = [repoURL URLByAppendingPathComponent:@".git/~wd"];
+		NSDictionary *options = @{
+			GTRepositoryInitOptionsFlags: @(GTRepositoryInitCreatingIntermediateDirectories),
+			GTRepositoryInitOptionsWorkingDirectoryPath: @"~wd",
+		};
+
+		NSError *error = nil;
+		GTRepository *existing = [GTRepository initializeEmptyRepositoryAtFileURL:repoURL options:options error:&error];
+		expect(existing).notTo(beNil());
+		expect(error).to(beNil());
+		expect(resolvedPath(existing.fileURL)).to(equal(resolvedPath(workdirURL)));
+
+		GTRepository *repo = [GTRepository initializeEmptyRepositoryAtFileURL:repoURL options:options error:&error];
+		expect(repo).notTo(beNil());
+		expect(error).to(beNil());
+		expect(resolvedPath(repo.gitDirectoryURL)).to(equal(resolvedPath([repoURL URLByAppendingPathComponent:@".git"])));
+		expect(resolvedPath(repo.fileURL)).to(equal(resolvedPath(workdirURL)));
+	});
+
 	describe(@"when <path> already is a git directory", ^{
 		// The layout `git init --separate-git-dir`, GTRepositoryInitWithoutDotGit
 		// and libgit2 2.0 without the 1.9 rules all create: the metadata at

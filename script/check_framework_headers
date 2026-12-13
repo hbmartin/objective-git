@@ -4,7 +4,8 @@
 # framework sees them: with only the framework's folder on the framework
 # search path (-F), no header search path into the framework, and none of
 # the include-path variables (CPATH and the like) a shell may have set. It
-# compiles each header on its own, then the umbrella header with libgit2's
+# compiles each header on its own, those in subfolders (the libgit2 headers
+# under git2/) included, then the umbrella header with libgit2's
 # include folder on the header search path as the README's submodule setup
 # has it, then the whole framework through its module, from Objective-C and
 # from Swift. A quoted include in a framework header is an error
@@ -12,7 +13,8 @@
 # warning on and treats warnings as errors.
 #
 # The framework's platform (macOS, iOS or the iOS simulator) and minimum
-# version come from its Info.plist, so this checks a build for any of them.
+# version come from its Info.plist, and the architecture from its binary
+# (the host's, if the binary has it), so this checks a build for any of them.
 #
 # The project's own targets can't catch a header that only compiles with
 # extra search paths, because they already have those paths set.
@@ -39,11 +41,20 @@ plist_value() {
 }
 platform=$(plist_value CFBundleSupportedPlatforms:0 || true)
 minimum=$(plist_value MinimumOSVersion || plist_value LSMinimumSystemVersion || true)
+archs=$(lipo -archs "${framework}/${framework_name}" 2>/dev/null || true)
 host_arch=$(uname -m)
+case " ${archs} " in
+    *" ${host_arch} "*) arch=${host_arch} ;;
+    *) arch=${archs%% *} ;;
+esac
+if [ -z "${arch}" ]; then
+    echo "$0: can't tell which architectures ${framework}/${framework_name} has" >&2
+    exit 2
+fi
 case "${platform}" in
-    MacOSX) sdk=macosx; target="${host_arch}-apple-macos${minimum}" ;;
-    iPhoneSimulator) sdk=iphonesimulator; target="${host_arch}-apple-ios${minimum}-simulator" ;;
-    iPhoneOS) sdk=iphoneos; target="arm64-apple-ios${minimum}" ;;
+    MacOSX) sdk=macosx; target="${arch}-apple-macos${minimum}" ;;
+    iPhoneSimulator) sdk=iphonesimulator; target="${arch}-apple-ios${minimum}-simulator" ;;
+    iPhoneOS) sdk=iphoneos; target="${arch}-apple-ios${minimum}" ;;
     *)
         echo "$0: can't tell which platform ${framework} is for from ${info_plist}" >&2
         exit 2
@@ -85,11 +96,11 @@ check() {
     fi
 }
 
-for header in "${framework}"/Headers/*.h
-do
-    header=$(basename "${header}")
+# -H follows the Headers symlink of a macOS framework.
+while IFS= read -r header; do
+    header=${header#"${framework}/Headers/"}
     check "${header}" "#import <${framework_name}/${header}>" -fno-modules
-done
+done < <(find -H "${framework}/Headers" -name '*.h' | sort)
 
 if [ -d "${libgit2_include}" ]; then
     check "${framework_name}.h with -I External/libgit2/include" \

@@ -292,6 +292,13 @@ release binary:
   and `CMAKE_*` environment variables cmake and the compiler read, so stale
   artifacts from the previous fork are rebuilt automatically, and so is an
   archive built with other compiler settings.
+- For macOS, `script/bootstrap` copies Homebrew's `libssh2.a` into
+  `External/`, along with the `libcrypto.a` of the OpenSSL that libssh2
+  links (openssl@4 at the time of writing), since the framework links the
+  two together. It used to take the first OpenSSL it found by name, which
+  could be another version, and it failed silently to replace an earlier
+  copy of `libcrypto.a`. Run it again after `brew upgrade` changes libssh2
+  or its OpenSSL.
 - The iOS OpenSSL, libssh2 and libgit2 builds are cached the same way, in
   `External/build/<library>.stamp`. Each key covers the library's submodule
   revision and the content of every local change in it, the build scripts,
