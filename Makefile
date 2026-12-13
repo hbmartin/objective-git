@@ -7,7 +7,6 @@
 #   deps      "script/bootstrap" and "script/update_libgit2"
 #   test      "Test project" (commented out in CI for now)
 #   check-headers  "Check public headers"
-#   deps-ios  "Build iOS dependencies" (the ios-headers job)
 #   check-headers-ios  "Check iOS public headers" (the ios-headers job)
 #   archive   "Archive project"
 #
@@ -42,10 +41,16 @@ XCODEBUILD := xcodebuild -workspace $(WORKSPACE) -scheme "$(SCHEME)" ARCHS="$(AR
 # signing: check-headers-ios only needs what the build stages, not an app to
 # run. The iOS test dependencies need iOS 15.0 for the same reason as the
 # macOS override above.
+#
+# deps-ios and xcodebuild both get IOS_DEPLOYMENT_TARGET, so the libraries
+# Xcode links are built for the same iOS as the framework. Override it with
+#   make check-headers-ios IPHONEOS_DEPLOYMENT_TARGET=16.0
+# An empty value counts as unset, as it does in the dependency scripts.
+IOS_DEPLOYMENT_TARGET := $(or $(IPHONEOS_DEPLOYMENT_TARGET),15.0)
 IOS_SCHEME := ObjectiveGit iOS
 IOS_DESTINATIONS := "generic/platform=iOS Simulator" "generic/platform=iOS"
 IOS_XCODEBUILD := xcodebuild -workspace $(WORKSPACE) -scheme "$(IOS_SCHEME)" ARCHS=arm64 \
-	CODE_SIGNING_ALLOWED=NO IPHONEOS_DEPLOYMENT_TARGET=15.0
+	CODE_SIGNING_ALLOWED=NO IPHONEOS_DEPLOYMENT_TARGET=$(IOS_DEPLOYMENT_TARGET)
 
 MAKEFILE := $(firstword $(MAKEFILE_LIST))
 
@@ -141,10 +146,10 @@ check-headers: build ## Compile the public headers against the built framework a
 # target's script phases would build them. Xcode reads the XCFrameworks when
 # it plans a build, before any phase runs, so in a fresh checkout an iOS
 # build fails until they exist. Each script skips a build that is current.
+# script/update_libgit2_ios brings OpenSSL and libssh2 up to date before
+# libgit2, so it alone builds all three.
 deps-ios: git-submodule-check ## Build OpenSSL, libssh2 and libgit2 for iOS
-	script/update_libssl_ios
-	script/update_libssh2_ios
-	script/update_libgit2_ios
+	IPHONEOS_DEPLOYMENT_TARGET=$(IOS_DEPLOYMENT_TARGET) script/update_libgit2_ios
 
 # The same check for the iOS framework, built for the simulator and for
 # devices in turn.
