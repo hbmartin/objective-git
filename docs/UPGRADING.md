@@ -280,13 +280,13 @@ release notes in the libgit2 repository (`docs/changelog.md`, versions
 
 ## 5. Building from source and running tests
 
-Only relevant if you build the framework yourself rather than consuming a
-release binary:
+If you build the framework from source, run the setup commands from the
+ObjectiveGit checkout.
 
-- `script/bootstrap` then `script/update_libgit2` (macOS) or
-  `script/update_libgit2_ios` (iOS) as before, or `make deps` (macOS) and
-  `make deps-ios` (iOS). Builds are
-  cached; the macOS cache key covers the libgit2 submodule revision and the
+- On macOS, run `make deps` or `script/bootstrap && script/update_libgit2`.
+- For iOS, run `script/bootstrap && make deps-ios` or
+  `script/bootstrap && script/update_libgit2_ios`.
+- The macOS cache key covers the libgit2 submodule revision and the
   content of every local change in it, the host architecture, the build
   scripts, the cmake, C compiler (the one `$CC` names), macOS SDK and
   Homebrew libssh2 versions, and the `CC`, `CFLAGS`, `CPPFLAGS`, `LDFLAGS`
@@ -309,8 +309,9 @@ release binary:
   `script/pkg-config-static` and the pkg-config version, since they decide
   which libssh2 it finds. The first run after upgrading rebuilds all three.
   The scripts look for cmake and pkg-config in Homebrew's folders first, so
-  Xcode started from the Dock finds the same tools as Terminal, and a build
-  prepared with `make deps-ios` is still current when Xcode checks it.
+  Xcode started from the Dock finds the same tools as Terminal. See
+  [Prepare iOS dependencies](../README.md#prepare-ios-dependencies) for when
+  to refresh the dependencies before building in Xcode.
 - Because the keys hash the content of local changes rather than listing
   the changed files, every edit to a dependency's checkout triggers a
   rebuild, including another edit to a file that was already modified. They
