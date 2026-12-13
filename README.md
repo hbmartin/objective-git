@@ -46,6 +46,7 @@ Homebrew, you will need to install the following manually:
   - symlinks:  lib/libssh2.a include/libssh2.h include/libssh2_sftp.h include/libssh2_publickey.h
 
 To develop ObjectiveGit on its own, open the `ObjectiveGitFramework.xcworkspace` file.
+Before building the iOS scheme, run `make deps-ios` once: it builds OpenSSL, libssh2 and libgit2 for iOS, and Xcode needs their XCFrameworks on disk before it can plan an iOS build.
 From the command line, run `make help` to list the targets that bootstrap, build, test and archive the framework.
 
 ### Initialization
@@ -133,17 +134,23 @@ Note that the iOS dependencies (libgit2, libssh2, OpenSSL) are built as XCFramew
 1. Add ObjectiveGit as a submodule to your project:
 
   ```
-  git submodule add https://github.com/libgit2/objective-git.git External/ObjectiveGit
+  git submodule add https://github.com/hbmartin/objective-git.git External/ObjectiveGit
   ```
 
-1. Run `script/bootstrap`. For iOS, also run `make deps-ios`: Xcode needs the iOS libraries' XCFrameworks on disk before it can plan a build.
+1. From the submodule's folder, run `script/bootstrap`, which also checks out ObjectiveGit's own submodules. For iOS, also run `make deps-ios`: Xcode needs the iOS libraries' XCFrameworks on disk before it can plan a build.
+
+  ```
+  cd External/ObjectiveGit
+  script/bootstrap
+  make deps-ios   # iOS only
+  ```
+
 1. Drag the `ObjectiveGitFramework.xcodeproj` file into the Project Navigator pane of your project.
 1. Add `ObjectiveGit-Mac` or `ObjectiveGit-iOS` as a target dependency of your application, depending on platform.
 1. Link your application with `ObjectiveGit.framework`.
-1. Set the “Header Search Paths” (`HEADER_SEARCH_PATHS`) build setting to the correct path for the libgit2 headers in your project. For example, if you added the submodule to your project as `External/ObjectiveGit`, you would set this build setting to `External/ObjectiveGit/External/libgit2/include`. If you see build errors saying that `git2/filter.h` cannot be found, then double-check that you set this setting correctly.
 1. Add a new "Copy Files" build phase, set the destination to "Frameworks" and add `ObjectiveGit.framework` to the list. This will package the framework with your application as an embedded private framework.
   *  It's hard to tell the difference between the platforms, but the Mac framework is in `build/Debug` whereas the iOS framework is in `build/Debug-iphoneos`
-1. Don't forget to `#import <ObjectiveGit/ObjectiveGit.h>` or `@import ObjectiveGit;` as you would with any other framework.
+1. Don't forget to `#import <ObjectiveGit/ObjectiveGit.h>` or `@import ObjectiveGit;` as you would with any other framework. The framework's headers need nothing beyond the framework search path, so you don't have to set “Header Search Paths” for libgit2.
 
 
 
