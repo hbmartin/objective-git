@@ -63,11 +63,17 @@ key_value() {
 build_key() {
   submodule_state_key "$submodule" || return 1
   uname -m || return 1
-  git hash-object "$script_path" "$script_dir/submodule_key.sh" || return 1
+  git hash-object --no-filters "$script_path" "$script_dir/submodule_key.sh" || return 1
   key_value cmake cmake --version || return 1
-  # Unquoted, so that a CC such as "ccache clang" runs as a command.
-  # shellcheck disable=SC2086
-  key_value cc ${CC:-cc} --version || return 1
+  # A CC naming a compiler, even through a path with spaces, runs as is;
+  # one such as "ccache clang" runs as a command with arguments, split
+  # without globbing.
+  if [ -n "${CC:-}" ] && [ -x "$CC" ]; then
+    key_value cc "$CC" --version || return 1
+  else
+    # shellcheck disable=SC2086
+    (set -f; key_value cc ${CC:-cc} --version) || return 1
+  fi
   key_value sdk xcrun --sdk macosx --show-sdk-version || return 1
   key_value libssh2 pkg-config --modversion libssh2 || return 1
   for key_variable in CC CFLAGS CPPFLAGS LDFLAGS CMAKE_BUILD_TYPE \
