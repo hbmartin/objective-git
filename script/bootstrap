@@ -78,9 +78,12 @@ check_deps() {
     brew install "$tool"
   done
 
+  # Homebrew's archives are read-only, and so are earlier copies of them;
+  # cp -f replaces a copy it can't open for writing.
   install_path="./External"
-  echo "*** copy "$brew_prefix"/lib/libssh2.a to $install_path"
-  cp "$brew_prefix"/lib/libssh2.a $install_path
+  libssh2_lib="$(brew --prefix libssh2)/lib"
+  echo "*** copy $libssh2_lib/libssh2.a to $install_path"
+  cp -f "$libssh2_lib/libssh2.a" "$install_path" || exit 1
 
   if [ "$brew_prefix" != "$expected_prefix" ]; then
     echo "*** Adding soft links into $expected_prefix..."
@@ -98,11 +101,19 @@ check_deps() {
     done
   fi
 
-  # openssl@1 is expected
-  sslSource=$(find $brew_prefix -name libcrypto.a | grep openssl | sort | head -1 | xargs dirname)
-  echo "Find libcrypto.a and take first $sslSource and copy to $install_path"
-  cp $sslSource/* $install_path 2>/dev/null | echo "Copy and ignore subdirectory. This makes build work on x86 and arm64"
-  ls -la $install_path
+  # The framework links libssh2.a together with libcrypto.a, so libcrypto.a
+  # has to come from the OpenSSL that Homebrew built libssh2 against
+  # (openssl@4 at the time of writing), which libssh2's dylib names. Picking
+  # an OpenSSL keg by name could pair libssh2 with a different version.
+  libcrypto_dylib=$(otool -L "$libssh2_lib/libssh2.dylib" | awk '/\/libcrypto[.0-9]*\.dylib/ {print $1; exit}')
+  ssl_lib=$(dirname "${libcrypto_dylib:-.}")
+  if [ -z "$libcrypto_dylib" ] || [ ! -f "$ssl_lib/libcrypto.a" ]; then
+    echo "error: can't find the libcrypto.a of the OpenSSL that Homebrew's libssh2 links (its dylib names ${libcrypto_dylib:-no libcrypto})" >&2
+    exit 1
+  fi
+  echo "*** copy $ssl_lib/libcrypto.a, from the OpenSSL libssh2 links, to $install_path"
+  cp -f "$ssl_lib/libcrypto.a" "$install_path" || exit 1
+  ls -la "$install_path"
 }
 
 main
