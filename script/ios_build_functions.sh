@@ -6,10 +6,13 @@ source "${SCRIPT_DIR}/submodule_key.sh"
 
 function setup_build_environment ()
 {
-    # augment path to help it find cmake installed in /usr/local/bin,
-    # e.g. via brew. Xcode's Run Script phase doesn't seem to honor
-    # ~/.MacOSX/environment.plist
-    PATH="/usr/local/bin:/opt/boxen/homebrew/bin:$PATH"
+    # Look in Homebrew's folders first: /opt/homebrew on Apple Silicon,
+    # /usr/local on Intel. Xcode started from the Dock has neither on its
+    # PATH, so it wouldn't find cmake or pkg-config. Setting the order here
+    # also means Terminal and Xcode find the same cmake and pkg-config,
+    # whose versions the build keys record, so a build prepared in Terminal
+    # is still current when Xcode checks it.
+    PATH="/opt/homebrew/bin:/usr/local/bin:$PATH"
 
     pushd "$SCRIPT_DIR/.." > /dev/null
     ROOT_PATH="$PWD"
