@@ -14,7 +14,9 @@
 #import "../ObjectiveGit/GTRepository+Private.h"
 
 #include <errno.h>
+#include <limits.h>
 #include <stdio.h>
+#include <stdlib.h>
 
 #include <sys/acl.h>
 #include <sys/stat.h>
@@ -27,6 +29,30 @@
 #import "git2/repository.h"
 #import "git2/signature.h"
 #import "git2/tree.h"
+
+static NSString *GTCloneACLText(NSURL *url) {
+	acl_t acl = acl_get_file(url.fileSystemRepresentation, ACL_TYPE_EXTENDED);
+	if (acl == NULL) return nil;
+	char *bytes = acl_to_text(acl, NULL);
+	NSString *text = bytes == NULL ? nil : @(bytes);
+	if (bytes != NULL) acl_free(bytes);
+	acl_free(acl);
+	return text;
+}
+
+static NSURL *GTCloneLongPath(NSURL *root, size_t length) {
+	char resolved[PATH_MAX];
+	if (realpath(root.fileSystemRepresentation, resolved) == NULL) return nil;
+	NSString *path = @(resolved);
+	while (length - strlen(path.fileSystemRepresentation) > 201) {
+		path = [path stringByAppendingPathComponent:[@"" stringByPaddingToLength:195 withString:@"p" startingAtIndex:0]];
+	}
+	NSString *multibyte = @"é";
+	size_t prefix = strlen(path.fileSystemRepresentation) + 1 + strlen(multibyte.fileSystemRepresentation);
+	if (prefix > length) return [NSURL fileURLWithPath:[path stringByAppendingPathComponent:@"end"]];
+	NSString *component = [multibyte stringByPaddingToLength:1 + length - prefix withString:@"x" startingAtIndex:0];
+	return [NSURL fileURLWithPath:[path stringByAppendingPathComponent:component]];
+}
 
 QuickSpecBegin(GTRepositorySpec)
 
@@ -968,8 +994,12 @@ describe(@"+cloneFromURL:toWorkingDirectory:options:error:transferProgressBlock:
 			NSURL *destinationURL = [parentURL URLByAppendingPathComponent:@"clone"];
 			mode_t previous = umask(0);
 			NSError *error = nil;
-			GTRepository *clone = [GTRepository cloneFromURL:originURL toWorkingDirectory:destinationURL options:nil error:&error transferProgressBlock:nil];
-			umask(previous);
+			GTRepository *clone;
+			@try {
+				clone = [GTRepository cloneFromURL:originURL toWorkingDirectory:destinationURL options:nil error:&error transferProgressBlock:nil];
+			} @finally {
+				umask(previous);
+			}
 			expect(clone).notTo(beNil());
 			expect(error).to(beNil());
 			NSFileManager *fileManager = NSFileManager.defaultManager;
@@ -1018,52 +1048,243 @@ describe(@"+cloneFromURL:toWorkingDirectory:options:error:transferProgressBlock:
 			expect(contents).to(equal(@[ @".git", @"checkout" ]));
 		});
 
-		it(@"should give cloned files the destination's inherited permissions and group", ^{
+		it(@"should inherit recursive and single-generation ACLs like direct children", ^{
 			NSFileManager *fileManager = NSFileManager.defaultManager;
-			NSError *error = nil;
-			BOOL created = [fileManager createDirectoryAtURL:workdirURL withIntermediateDirectories:NO attributes:nil error:&error];
-			expect(@(created)).to(beTruthy());
+			NSURL *root = workdirURL.URLByDeletingLastPathComponent;
+			for (NSNumber *limit in @[ @NO, @YES ]) {
+				NSURL *destination = [root URLByAppendingPathComponent:limit.boolValue ? @"limited" : @"recursive"];
+				NSURL *control = [root URLByAppendingPathComponent:limit.boolValue ? @"control-limited" : @"control-recursive"];
+				expect(@([fileManager createDirectoryAtURL:destination withIntermediateDirectories:NO attributes:nil error:NULL])).to(beTruthy());
+				expect(@([fileManager createDirectoryAtURL:control withIntermediateDirectories:NO attributes:nil error:NULL])).to(beTruthy());
+				NSString *rule = [NSString stringWithFormat:@"!#acl 1\ngroup:ABCDEFAB-CDEF-ABCD-EFAB-CDEF0000000C:everyone:12:allow,file_inherit,directory_inherit%@:read\n", limit.boolValue ? @",limit_inherit" : @""];
+				acl_t acl = acl_from_text(rule.UTF8String);
+				expect(@(acl != NULL)).to(beTruthy());
+				if (acl == NULL) return;
+				int controlStatus = acl_set_file(control.fileSystemRepresentation, ACL_TYPE_EXTENDED, acl);
+				int controlError = errno;
+				int destinationStatus = acl_set_file(destination.fileSystemRepresentation, ACL_TYPE_EXTENDED, acl);
+				acl_free(acl);
+				if (controlStatus != 0 && controlError == ENOTSUP) return;
+				expect(@(controlStatus)).to(equal(@0));
+				expect(@(destinationStatus)).to(equal(@0));
+				if (controlStatus != 0 || destinationStatus != 0) return;
+				expect(@(mkdir([control URLByAppendingPathComponent:@"subdir"].fileSystemRepresentation, 0777))).to(equal(@0));
+				for (NSString *name in @[ @"README", @"subdir/README" ]) {
+					expect(@([fileManager createFileAtPath:[control URLByAppendingPathComponent:name].path contents:[NSData data] attributes:nil])).to(beTruthy());
+				}
 
-			// An everyone-may-read entry for all that is made inside.
-			acl_t acl = acl_from_text("!#acl 1\ngroup:ABCDEFAB-CDEF-ABCD-EFAB-CDEF0000000C:everyone:12:allow,file_inherit,directory_inherit:read\n");
-			expect(@(acl != NULL)).to(beTruthy());
-			int setACL = acl_set_file(workdirURL.fileSystemRepresentation, ACL_TYPE_EXTENDED, acl);
-			acl_free(acl);
-			expect(@(setACL)).to(equal(@0));
+				NSError *error = nil;
+				GTRepository *clone = [GTRepository cloneFromURL:originURL toWorkingDirectory:destination options:nil error:&error transferProgressBlock:nil];
+				expect(clone).notTo(beNil());
+				expect(error).to(beNil());
+				if (clone == nil) return;
+				for (NSString *name in @[ @"README", @"subdir", @"subdir/README", @".git" ]) {
+					NSString *expected = GTCloneACLText([control URLByAppendingPathComponent:[name isEqualToString:@".git"] ? @"subdir" : name]);
+					NSString *actual = GTCloneACLText([destination URLByAppendingPathComponent:name]);
+					if (expected == nil) {
+						expect(actual).to(beNil());
+					} else {
+						expect(actual).to(equal(expected));
+					}
+				}
+				expect(GTCloneACLText([destination URLByAppendingPathComponent:@"README"])).to(contain(@"inherited:read"));
+			}
+		});
 
-			// A group of the user's other than the one files get by default.
+		it(@"should inherit the destination group when a second group is available", ^{
 			struct stat info;
-			stat(QuickSpec.current.tempDirectoryFileURL.fileSystemRepresentation, &info);
+			int statResult = stat(workdirURL.URLByDeletingLastPathComponent.fileSystemRepresentation, &info);
+			expect(@(statResult)).to(equal(@0));
+			if (statResult != 0) return;
 			gid_t groups[NGROUPS_MAX];
 			int count = getgroups(NGROUPS_MAX, groups);
+			expect(@(count >= 0)).to(beTruthy());
 			gid_t group = info.st_gid;
-			for (int index = 0; index < count; index++) {
-				if (groups[index] != info.st_gid) {
-					group = groups[index];
+			for (int i = 0; i < count; i++) {
+				if (groups[i] != group) {
+					group = groups[i];
 					break;
 				}
 			}
-			expect(@(group)).notTo(equal(@(info.st_gid)));
+			if (group == info.st_gid) return;
+			expect(@([NSFileManager.defaultManager createDirectoryAtURL:workdirURL withIntermediateDirectories:NO attributes:nil error:NULL])).to(beTruthy());
 			int changed = chown(workdirURL.fileSystemRepresentation, (uid_t)-1, group);
+			if (changed != 0 && (errno == EPERM || errno == EACCES || errno == ENOTSUP)) return;
 			expect(@(changed)).to(equal(@0));
-
+			if (changed != 0) return;
+			NSError *error = nil;
 			GTRepository *clone = [GTRepository cloneFromURL:originURL toWorkingDirectory:workdirURL options:nil error:&error transferProgressBlock:nil];
 			expect(clone).notTo(beNil());
 			expect(error).to(beNil());
-
 			for (NSString *name in @[ @"README", @"subdir/README", @".git/HEAD" ]) {
-				NSString *path = [workdirURL URLByAppendingPathComponent:name].path;
-				acl_t inherited = acl_get_file(path.fileSystemRepresentation, ACL_TYPE_EXTENDED);
-				char *text = inherited != NULL ? acl_to_text(inherited, NULL) : NULL;
-				NSString *description = text != NULL ? @(text) : @"";
-				if (text != NULL) acl_free(text);
-				if (inherited != NULL) acl_free(inherited);
-				expect(description).to(contain(@"everyone:12:allow,inherited:read"));
-
 				struct stat fileInfo;
-				stat(path.fileSystemRepresentation, &fileInfo);
-				expect(@(fileInfo.st_gid)).to(equal(@(group)));
+				int status = stat([workdirURL URLByAppendingPathComponent:name].fileSystemRepresentation, &fileInfo);
+				expect(@(status)).to(equal(@0));
+				if (status == 0) expect(@(fileInfo.st_gid)).to(equal(@(group)));
 			}
+		});
+
+		it(@"should report a stage cleanup failure after the clone is in place", ^{
+			NSFileManager *fileManager = NSFileManager.defaultManager;
+			expect(@([fileManager createDirectoryAtURL:workdirURL withIntermediateDirectories:NO attributes:nil error:NULL])).to(beTruthy());
+			__block BOOL replacedStage = NO;
+			NSError *error = nil;
+			GTRepository *clone = [GTRepository gt_cloneFromURL:originURL toWorkingDirectory:workdirURL options:nil error:&error transferProgressBlock:nil
+				renameEntry:^int(int source, const char *name, int destination, const char *newName) {
+					int status = renameatx_np(source, name, destination, newName, RENAME_EXCL);
+					if (status == 0 && strcmp(newName, ".git") == 0) {
+						for (NSString *entry in [fileManager contentsOfDirectoryAtPath:workdirURL.path error:NULL]) {
+							if (![entry hasPrefix:@".gtclone-"]) continue;
+							NSURL *stage = [workdirURL URLByAppendingPathComponent:entry];
+							NSURL *moved = [workdirURL URLByAppendingPathComponent:@"moved-stage"];
+							replacedStage = [fileManager moveItemAtURL:stage toURL:moved error:NULL] &&
+								[fileManager createDirectoryAtURL:stage withIntermediateDirectories:NO attributes:nil error:NULL];
+							break;
+						}
+					}
+					return status;
+				}];
+			expect(@(replacedStage)).to(beTruthy());
+			expect(clone).to(beNil());
+			expect(error.localizedFailureReason).to(contain(@"The clone is in place"));
+			expect(error.localizedFailureReason).to(contain(@"Could not remove"));
+			expect([GTRepository repositoryWithURL:workdirURL error:NULL]).notTo(beNil());
+		});
+
+		it(@"should clean a stage in a renamed parent and preserve its replacement on cancellation", ^{
+			NSFileManager *fileManager = NSFileManager.defaultManager;
+			NSURL *parent = [workdirURL.URLByDeletingLastPathComponent URLByAppendingPathComponent:@"original-parent"];
+			NSURL *moved = [parent.URLByDeletingLastPathComponent URLByAppendingPathComponent:@"moved-parent"];
+			NSURL *destination = [parent URLByAppendingPathComponent:@"repo"];
+			__block NSNumber *replacementInode = nil;
+			NSError *error = nil;
+			GTRepository *clone = [GTRepository cloneFromURL:originURL toWorkingDirectory:destination
+				options:@{ GTRepositoryCloneOptionsCloneLocal: @YES } error:&error transferProgressBlock:^(const git_indexer_progress *progress, BOOL *stop) {
+					if (replacementInode == nil &&
+						[fileManager moveItemAtURL:parent toURL:moved error:NULL] &&
+						[fileManager createDirectoryAtURL:parent withIntermediateDirectories:NO attributes:nil error:NULL]) {
+						replacementInode = [fileManager attributesOfItemAtPath:parent.path error:NULL][NSFileSystemFileNumber];
+					}
+					*stop = YES;
+				}];
+			expect(clone).to(beNil());
+			expect(@(error.code)).to(equal(@(GIT_EUSER)));
+			expect(replacementInode).notTo(beNil());
+			expect([fileManager attributesOfItemAtPath:parent.path error:NULL][NSFileSystemFileNumber]).to(equal(replacementInode));
+			expect([fileManager contentsOfDirectoryAtPath:moved.path error:NULL]).to(beEmpty());
+		});
+
+		it(@"should reject changed symlinks and accept aliases to the same destination", ^{
+			NSFileManager *fileManager = NSFileManager.defaultManager;
+			NSArray<NSString *> *changes = @[ @"retargeted", @"removed", @"same" ];
+			NSURL *root = workdirURL.URLByDeletingLastPathComponent;
+			for (NSString *change in changes) {
+				NSURL *base = [root URLByAppendingPathComponent:change];
+				NSURL *original = [base URLByAppendingPathComponent:@"original"];
+				NSURL *other = [base URLByAppendingPathComponent:@"other"];
+				NSURL *link = [base URLByAppendingPathComponent:@"link"];
+				expect(@([fileManager createDirectoryAtURL:original withIntermediateDirectories:YES attributes:nil error:NULL])).to(beTruthy());
+				expect(@([fileManager createDirectoryAtURL:other withIntermediateDirectories:NO attributes:nil error:NULL])).to(beTruthy());
+				expect(@(symlink("original", link.fileSystemRepresentation))).to(equal(@0));
+				__block BOOL transferCalled = NO;
+				__block int changed = -1;
+				NSError *error = nil;
+				GTRepository *clone = [GTRepository cloneFromURL:originURL toWorkingDirectory:link
+					options:@{ GTRepositoryCloneOptionsCloneLocal: @YES } error:&error transferProgressBlock:^(const git_indexer_progress *progress, BOOL *stop) {
+						if (transferCalled) return;
+						transferCalled = YES;
+						changed = unlink(link.fileSystemRepresentation);
+						if (changed == 0 && ![change isEqualToString:@"removed"]) {
+							changed = symlink([change isEqualToString:@"same"] ? "./original" : "other", link.fileSystemRepresentation);
+						}
+					}];
+				expect(@(transferCalled)).to(beTruthy());
+				expect(@(changed)).to(equal(@0));
+				expect([fileManager contentsOfDirectoryAtPath:other.path error:NULL]).to(beEmpty());
+				if ([change isEqualToString:@"same"]) {
+					expect(clone).notTo(beNil());
+					expect(error).to(beNil());
+				} else {
+					expect(clone).to(beNil());
+					expect(@(error.code)).to(equal(@(GIT_EEXISTS)));
+					expect([fileManager contentsOfDirectoryAtPath:original.path error:NULL]).to(beEmpty());
+				}
+			}
+		});
+
+		it(@"should reject checkout into an ancestor before checkout writes", ^{
+			NSFileManager *fileManager = NSFileManager.defaultManager;
+			NSURL *parent = [workdirURL.URLByDeletingLastPathComponent URLByAppendingPathComponent:@"ancestor"];
+			expect(@([fileManager createDirectoryAtURL:parent withIntermediateDirectories:NO attributes:nil error:NULL])).to(beTruthy());
+			NSURL *destination = [parent URLByAppendingPathComponent:@"repo"];
+			__block BOOL checkoutCalled = NO;
+			GTCheckoutOptions *checkout = [GTCheckoutOptions checkoutOptionsWithStrategy:GTCheckoutStrategyRemoveUntracked progressBlock:^(NSString *path, NSUInteger completed, NSUInteger total) {
+				checkoutCalled = YES;
+			}];
+			__attribute__((objc_precise_lifetime)) NSString *checkoutPath = parent.path;
+			checkout.git_checkoutOptions->target_directory = checkoutPath.fileSystemRepresentation;
+			NSError *error = nil;
+			GTRepository *clone = [GTRepository cloneFromURL:originURL toWorkingDirectory:destination
+				options:@{ GTRepositoryCloneOptionsCheckoutOptions: checkout } error:&error transferProgressBlock:nil];
+			expect(clone).to(beNil());
+			expect(@(error.code)).to(equal(@(GIT_EINVALID)));
+			expect(@(checkoutCalled)).to(beFalsy());
+			expect([fileManager contentsOfDirectoryAtPath:parent.path error:NULL]).to(beEmpty());
+		});
+
+		it(@"should still check out to the destination itself or an unrelated directory", ^{
+			NSFileManager *fileManager = NSFileManager.defaultManager;
+			NSURL *root = workdirURL.URLByDeletingLastPathComponent;
+			for (NSNumber *redirected in @[ @NO, @YES ]) {
+				NSURL *destination = [root URLByAppendingPathComponent:redirected.boolValue ? @"other-repo" : @"same-repo"];
+				NSURL *target = redirected.boolValue ? [root URLByAppendingPathComponent:@"other-checkout"] : destination;
+				__attribute__((objc_precise_lifetime)) NSString *path = target.path;
+				GTCheckoutOptions *checkout = [GTCheckoutOptions checkoutOptionsWithStrategy:GTCheckoutStrategySafe];
+				checkout.git_checkoutOptions->target_directory = path.fileSystemRepresentation;
+				NSError *error = nil;
+				GTRepository *clone = [GTRepository cloneFromURL:originURL toWorkingDirectory:destination
+					options:@{ GTRepositoryCloneOptionsCheckoutOptions: checkout } error:&error transferProgressBlock:nil];
+				expect(clone).notTo(beNil());
+				expect(error).to(beNil());
+				expect(@([fileManager fileExistsAtPath:[target URLByAppendingPathComponent:@"README"].path])).to(beTruthy());
+				if (redirected.boolValue) expect([fileManager contentsOfDirectoryAtPath:destination.path error:NULL]).to(equal(@[@".git"]));
+			}
+		});
+
+		it(@"should leave long existing destinations and new parents ready to retry", ^{
+			NSFileManager *fileManager = NSFileManager.defaultManager;
+			NSURL *root = workdirURL.URLByDeletingLastPathComponent;
+			// A slash and the 15-byte stage name must both fit before the NUL.
+			for (NSNumber *existing in @[ @NO, @YES ]) {
+				NSURL *base = [root URLByAppendingPathComponent:existing.boolValue ? @"long-existing" : @"long-missing"];
+				expect(@([fileManager createDirectoryAtURL:base withIntermediateDirectories:NO attributes:nil error:NULL])).to(beTruthy());
+				NSURL *container = GTCloneLongPath(base, PATH_MAX - 16);
+				expect(@(strlen(container.fileSystemRepresentation))).to(equal(@(PATH_MAX - 16)));
+				if (existing.boolValue) expect(@([fileManager createDirectoryAtURL:container withIntermediateDirectories:YES attributes:nil error:NULL])).to(beTruthy());
+				NSURL *destination = existing.boolValue ? container : [container URLByAppendingPathComponent:@"r"];
+				for (NSUInteger attempt = 0; attempt < 2; attempt++) {
+					NSError *error = nil;
+					GTRepository *clone = [GTRepository cloneFromURL:originURL toWorkingDirectory:destination options:nil error:&error transferProgressBlock:nil];
+					expect(clone).to(beNil());
+					NSError *cause = error.userInfo[NSUnderlyingErrorKey];
+					expect(@(cause.code)).to(equal(@(ENAMETOOLONG)));
+					expect([fileManager contentsOfDirectoryAtPath:(existing.boolValue ? container.path : base.path) error:NULL]).to(beEmpty());
+				}
+			}
+		});
+
+		it(@"should remove a stage even when later checkout paths exceed the path limit", ^{
+			NSFileManager *fileManager = NSFileManager.defaultManager;
+			NSURL *base = [workdirURL.URLByDeletingLastPathComponent URLByAppendingPathComponent:@"boundary"];
+			expect(@([fileManager createDirectoryAtURL:base withIntermediateDirectories:NO attributes:nil error:NULL])).to(beTruthy());
+			NSURL *target = GTCloneLongPath(base, PATH_MAX - 17);
+			expect(@(strlen(target.fileSystemRepresentation))).to(equal(@(PATH_MAX - 17)));
+			expect(@([fileManager createDirectoryAtURL:target withIntermediateDirectories:YES attributes:nil error:NULL])).to(beTruthy());
+			NSError *error = nil;
+			GTRepository *clone = [GTRepository cloneFromURL:originURL toWorkingDirectory:target options:nil error:&error transferProgressBlock:nil];
+			expect(clone).to(beNil());
+			expect(error.localizedDescription).to(contain(@"Failed to clone repository from"));
+			expect([fileManager contentsOfDirectoryAtPath:target.path error:NULL]).to(beEmpty());
 		});
 
 		it(@"should leave an unpublished destination absent after transfer or checkout cancellation", ^{

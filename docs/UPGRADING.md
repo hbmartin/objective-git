@@ -201,20 +201,27 @@ API needs no changes; code touching the raw handle must rename the
   ObjectiveGit still treats object IDs as SHA-1, so opening, initializing or
   cloning one fails with a `GIT_ENOTSUPPORTED` error, much as libgit2 1.9
   refused them. libgit2 only learns the object format once a clone has
-  connected, so `+cloneFromURL:toWorkingDirectory:...` builds each clone in
-  a hidden `.gtclone-XXXXXX` folder inside the destination, checks the
-  format before checking out, and only then moves the repository's files
-  into the destination. A refused clone skips the checkout and its
-  callbacks, and leaves an existing destination as it was. A missing
-  destination is created when the clone starts, as git_clone did, and is
-  removed again with any parents it needed if the clone fails or is
-  refused. While the clone runs, the destination holds only the hidden
-  folder; progress callbacks run before the repository's files appear.
-  The destination folder itself is never replaced. Files that something
-  else writes into it meanwhile, such as Finder's `.DS_Store`, are kept
-  beside the clone, but one that takes a name the clone needs fails it
-  with `GIT_EEXISTS`. The working directory URL may be any URL with an
-  absolute path, as before.
+  connected. `+cloneFromURL:toWorkingDirectory:...` transfers to a hidden
+  staging directory and checks the format before checkout or checkout callbacks.
+  The destination URL needs a slash-prefixed absolute path. A scheme is optional.
+
+  - A new destination remains absent during transfer and checkout. The complete
+    repository is then published in one exclusive rename from a staging directory
+    beside it. If the destination name is claimed meanwhile, cloning fails with
+    `GIT_EEXISTS` and preserves the caller's entry.
+  - An existing empty destination keeps its inode and permissions. Its staged
+    entries become visible individually after checkout, with `.git` or bare
+    `HEAD` published last. A collision returns `GIT_EEXISTS` and preserves the
+    caller's entry. A late failure leaves visible clone entries in place and
+    identifies the partial clone in the error. A bare destination only accepts
+    incidental regular `.DS_Store` files during transfer.
+  - Volumes without an exclusive rename operation return `GIT_ENOTSUPPORTED`.
+    A checkout target that is an ancestor of the destination is rejected before
+    checkout starts. Redirected checkout into an unrelated directory can write
+    there before publication completes.
+  - If reopening, verification, or stage cleanup fails after publication,
+    cloning returns `nil` with an error that identifies the published clone.
+    The published files stay in place.
   `-initWithGitRepository:` frees a SHA-256 repository it is handed and returns
   nil. `GTOID` itself now handles both kinds of ID: `-SHA` returns all 64
   characters of a SHA-256 ID, and a 64-character string parses as SHA-256.
