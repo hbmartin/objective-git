@@ -811,9 +811,18 @@ describe(@"+cloneFromURL:toWorkingDirectory:options:error:transferProgressBlock:
 		});
 
 		it(@"should refuse a working directory URL that isn't a local path", ^{
-			// A scheme other than file, another host with or without a scheme,
-			// and a file URL with no path.
-			for (NSString *string in @[ @"https://example.com/repo", @"//example.com/repo", @"file://example.com/repo", @"file://" ]) {
+			// Each case fails one part of the check: a non-file scheme on
+			// localhost, another host without a scheme, a file URL on another
+			// host, and a file URL with no path. Each points inside the test's
+			// temporary directory, so a clone that gets through stays there.
+			NSString *tempPath = QuickSpec.current.tempDirectoryFileURL.path;
+			NSDictionary<NSString *, NSString *> *cases = @{
+				[@"ssh://localhost" stringByAppendingString:[tempPath stringByAppendingPathComponent:@"refused-scheme"]]: [tempPath stringByAppendingPathComponent:@"refused-scheme"],
+				[@"//example.com" stringByAppendingString:[tempPath stringByAppendingPathComponent:@"refused-host"]]: [tempPath stringByAppendingPathComponent:@"refused-host"],
+				[@"file://example.com" stringByAppendingString:[tempPath stringByAppendingPathComponent:@"refused-file-host"]]: [tempPath stringByAppendingPathComponent:@"refused-file-host"],
+				@"file://": @"",
+			};
+			[cases enumerateKeysAndObjectsUsingBlock:^(NSString *string, NSString *path, BOOL *stop) {
 				NSURL *url = [NSURL URLWithString:string];
 				expect(url).notTo(beNil());
 				NSError *error = nil;
@@ -821,7 +830,10 @@ describe(@"+cloneFromURL:toWorkingDirectory:options:error:transferProgressBlock:
 				expect(clone).to(beNil());
 				expect(error.domain).to(equal(NSCocoaErrorDomain));
 				expect(@(error.code)).to(equal(@(NSFileWriteUnsupportedSchemeError)));
-			}
+				if (path.length > 0) {
+					expect(@([NSFileManager.defaultManager fileExistsAtPath:path])).to(beFalsy());
+				}
+			}];
 		});
 
 		it(@"should accept a working directory URL without a scheme or with localhost as its host", ^{
