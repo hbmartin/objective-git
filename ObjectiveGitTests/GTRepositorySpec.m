@@ -11,6 +11,10 @@
 @import Quick;
 
 #import "QuickSpec+GTFixtures.h"
+#import "../ObjectiveGit/GTRepository+Private.h"
+
+#include <errno.h>
+#include <stdio.h>
 
 #include <sys/acl.h>
 #include <sys/stat.h>
@@ -761,8 +765,9 @@ describe(@"+cloneFromURL:toWorkingDirectory:options:error:transferProgressBlock:
 			expect([NSData dataWithContentsOfURL:callerURL]).to(equal(contents));
 		});
 
-		it(@"should undo the publish when a file the clone needs appears in the destination", ^{
+		it(@"should preflight collisions in an existing destination", ^{
 			NSFileManager *fileManager = NSFileManager.defaultManager;
+			expect(@([fileManager createDirectoryAtURL:workdirURL withIntermediateDirectories:NO attributes:nil error:NULL])).to(beTruthy());
 			NSURL *callerURL = [workdirURL URLByAppendingPathComponent:@"README"];
 			NSData *contents = [@"caller data" dataUsingEncoding:NSUTF8StringEncoding];
 
@@ -777,19 +782,162 @@ describe(@"+cloneFromURL:toWorkingDirectory:options:error:transferProgressBlock:
 			expect([NSData dataWithContentsOfURL:callerURL]).to(equal(contents));
 		});
 
-		it(@"should create a missing destination that holds only the stage until checkout", ^{
+		it(@"should publish a new destination in one exclusive rename", ^{
 			NSFileManager *fileManager = NSFileManager.defaultManager;
-			__block NSArray<NSString *> *duringTransfer = nil;
+			__block BOOL absentDuringTransfer = YES;
+			__block NSUInteger moves = 0;
 			NSError *error = nil;
-			GTRepository *clone = [GTRepository cloneFromURL:originURL toWorkingDirectory:workdirURL options:@{ GTRepositoryCloneOptionsCloneLocal: @YES } error:&error transferProgressBlock:^(const git_indexer_progress *progress, BOOL *stop) {
-				if (duringTransfer == nil) duringTransfer = [fileManager contentsOfDirectoryAtPath:workdirURL.path error:NULL];
-			}];
+			GTRepository *clone = [GTRepository gt_cloneFromURL:originURL toWorkingDirectory:workdirURL
+				options:@{ GTRepositoryCloneOptionsCloneLocal: @YES } error:&error
+				transferProgressBlock:^(const git_indexer_progress *progress, BOOL *stop) {
+					absentDuringTransfer &= ![fileManager fileExistsAtPath:workdirURL.path];
+				} renameEntry:^int(int source, const char *name, int destination, const char *newName) {
+					moves++;
+					expect(@(source)).to(equal(@(destination)));
+					expect(@(newName)).to(equal(workdirURL.lastPathComponent));
+					expect(@([fileManager fileExistsAtPath:workdirURL.path])).to(beFalsy());
+					return renameatx_np(source, name, destination, newName, RENAME_EXCL);
+				}];
 			expect(clone).notTo(beNil());
 			expect(error).to(beNil());
-			expect(@(duringTransfer.count)).to(equal(@1));
-			expect(duringTransfer.firstObject).to(beginWith(@".gtclone-"));
+			expect(@(absentDuringTransfer)).to(beTruthy());
+			expect(@(moves)).to(equal(@1));
 			NSArray<NSString *> *entries = [[fileManager contentsOfDirectoryAtPath:workdirURL.path error:NULL] sortedArrayUsingSelector:@selector(compare:)];
 			expect(entries).to(equal(@[ @".git", @"README", @"new.txt", @"subdir" ]));
+		});
+
+		it(@"should preserve a new destination claimed during transfer", ^{
+			NSFileManager *fileManager = NSFileManager.defaultManager;
+			NSURL *callerURL = [workdirURL URLByAppendingPathComponent:@"notes"];
+			NSData *data = [@"caller data" dataUsingEncoding:NSUTF8StringEncoding];
+			NSError *error = nil;
+			GTRepository *clone = [GTRepository cloneFromURL:originURL toWorkingDirectory:workdirURL
+				options:@{ GTRepositoryCloneOptionsCloneLocal: @YES } error:&error
+				transferProgressBlock:^(const git_indexer_progress *progress, BOOL *stop) {
+					[fileManager createDirectoryAtURL:workdirURL withIntermediateDirectories:NO attributes:nil error:NULL];
+					[data writeToURL:callerURL atomically:YES];
+				}];
+			expect(clone).to(beNil());
+			expect(@(error.code)).to(equal(@(GIT_EEXISTS)));
+			expect([fileManager contentsOfDirectoryAtPath:workdirURL.path error:NULL]).to(equal(@[@"notes"]));
+			expect([NSData dataWithContentsOfURL:callerURL]).to(equal(data));
+		});
+
+		it(@"should preserve exposed entries when a later publication fails", ^{
+			NSFileManager *fileManager = NSFileManager.defaultManager;
+			expect(@([fileManager createDirectoryAtURL:workdirURL withIntermediateDirectories:NO attributes:nil error:NULL])).to(beTruthy());
+			NSURL *notes = [workdirURL URLByAppendingPathComponent:@"subdir/notes"];
+			NSData *data = [@"caller data" dataUsingEncoding:NSUTF8StringEncoding];
+			__block BOOL wroteNotes = NO;
+			NSError *error = nil;
+			GTRepository *clone = [GTRepository gt_cloneFromURL:originURL toWorkingDirectory:workdirURL options:nil error:&error
+				transferProgressBlock:nil renameEntry:^int(int source, const char *name, int destination, const char *newName) {
+					if (strcmp(newName, ".git") == 0) {
+						errno = EEXIST;
+						return -1;
+					}
+					int status = renameatx_np(source, name, destination, newName, RENAME_EXCL);
+					if (status == 0 && strcmp(newName, "subdir") == 0) wroteNotes = [data writeToURL:notes atomically:YES];
+					return status;
+				}];
+			expect(clone).to(beNil());
+			expect(@(error.code)).to(equal(@(GIT_EEXISTS)));
+			expect(error.localizedFailureReason).to(contain(@"Partially published"));
+			expect(@(wroteNotes)).to(beTruthy());
+			expect([NSData dataWithContentsOfURL:notes]).to(equal(data));
+		});
+
+		it(@"should fail safely when the volume cannot rename exclusively", ^{
+			NSFileManager *fileManager = NSFileManager.defaultManager;
+			for (NSNumber *existing in @[ @NO, @YES ]) {
+				NSURL *target = [workdirURL.URLByDeletingLastPathComponent URLByAppendingPathComponent:existing.boolValue ? @"existing" : @"missing"];
+				if (existing.boolValue) expect(@([fileManager createDirectoryAtURL:target withIntermediateDirectories:NO attributes:nil error:NULL])).to(beTruthy());
+				NSError *error = nil;
+				GTRepository *clone = [GTRepository gt_cloneFromURL:originURL toWorkingDirectory:target options:nil error:&error
+					transferProgressBlock:nil renameEntry:^int(int source, const char *name, int destination, const char *newName) {
+						errno = ENOTSUP;
+						return -1;
+					}];
+				expect(clone).to(beNil());
+				expect(@(error.code)).to(equal(@(GIT_ENOTSUPPORTED)));
+				expect(error.localizedFailureReason).to(contain(@"exclusive rename"));
+				expect(@([fileManager fileExistsAtPath:target.path])).to(equal(existing));
+				if (existing.boolValue) expect([fileManager contentsOfDirectoryAtPath:target.path error:NULL]).to(beEmpty());
+			}
+		});
+
+		it(@"should publish an ordinary tracked ._ file", ^{
+			NSError *error = nil;
+			NSURL *sourceURL = [workdirURL.URLByDeletingLastPathComponent URLByAppendingPathComponent:@"source"];
+			GTRepository *source = [GTRepository cloneFromURL:originURL toWorkingDirectory:sourceURL options:nil error:&error transferProgressBlock:nil];
+			expect(source).notTo(beNil());
+			if (source == nil) return;
+			NSURL *sidecar = [sourceURL URLByAppendingPathComponent:@"._README"];
+			NSData *data = [@"ordinary tracked file" dataUsingEncoding:NSUTF8StringEncoding];
+			expect(@([data writeToURL:sidecar atomically:YES])).to(beTruthy());
+			GTIndex *index = [source indexWithError:&error];
+			BOOL added = [index addFile:@"._README" error:&error];
+			expect(@(added)).to(beTruthy());
+			GTTree *tree = [index writeTree:&error];
+			GTCommit *parent = (GTCommit *)[source lookUpObjectByOID:[source headReferenceWithError:&error].targetOID error:&error];
+			expect(parent).notTo(beNil());
+			expect(tree).notTo(beNil());
+			if (parent == nil || tree == nil) return;
+			NSString *branch = @"refs/heads/with-companion";
+			GTSignature *signature = [[GTSignature alloc] initWithName:@"ObjectiveGit Tests" email:@"test@example.com" time:nil];
+			GTCommit *commit = [source createCommitWithTree:tree message:@"Track a dot-underscore file" author:signature committer:signature
+				parents:@[parent] updatingReferenceNamed:branch error:&error];
+			expect(commit).notTo(beNil());
+			expect(@(git_repository_set_head(source.git_repository, branch.UTF8String))).to(equal(@0));
+
+			expect(@([NSFileManager.defaultManager createDirectoryAtURL:workdirURL withIntermediateDirectories:NO attributes:nil error:NULL])).to(beTruthy());
+			GTRepository *clone = [GTRepository cloneFromURL:sourceURL toWorkingDirectory:workdirURL options:nil error:&error transferProgressBlock:nil];
+			expect(clone).notTo(beNil());
+			expect(error).to(beNil());
+			expect([NSData dataWithContentsOfURL:[workdirURL URLByAppendingPathComponent:@"._README"]]).to(equal(data));
+		});
+
+		it(@"should refuse unexpected bare metadata and preserve the caller's file", ^{
+			NSFileManager *fileManager = NSFileManager.defaultManager;
+			expect(@([fileManager createDirectoryAtURL:workdirURL withIntermediateDirectories:NO attributes:nil error:NULL])).to(beTruthy());
+			NSURL *metadata = [workdirURL URLByAppendingPathComponent:@"commondir"];
+			NSData *data = [@".\n" dataUsingEncoding:NSUTF8StringEncoding];
+			NSError *error = nil;
+			GTRepository *clone = [GTRepository cloneFromURL:originURL toWorkingDirectory:workdirURL
+				options:@{ GTRepositoryCloneOptionsBare: @YES, GTRepositoryCloneOptionsCloneLocal: @YES } error:&error
+				transferProgressBlock:^(const git_indexer_progress *progress, BOOL *stop) {
+					[data writeToURL:metadata atomically:YES];
+				}];
+			expect(clone).to(beNil());
+			expect(@(error.code)).to(equal(@(GIT_EEXISTS)));
+			expect([fileManager contentsOfDirectoryAtPath:workdirURL.path error:NULL]).to(equal(@[@"commondir"]));
+			expect([NSData dataWithContentsOfURL:metadata]).to(equal(data));
+		});
+
+		it(@"should return the published bare repository with its refs and origin", ^{
+			NSFileManager *fileManager = NSFileManager.defaultManager;
+			expect(@([fileManager createDirectoryAtURL:workdirURL withIntermediateDirectories:NO attributes:nil error:NULL])).to(beTruthy());
+			NSError *error = nil;
+			GTRepository *source = [GTRepository repositoryWithURL:originURL error:&error];
+			GTOID *head = [source headReferenceWithError:&error].targetOID;
+			expect(head).notTo(beNil());
+			if (head == nil) return;
+			NSString *name = @"refs/heads/verification";
+			git_reference *reference = NULL;
+			int status = git_reference_create(&reference, source.git_repository, name.UTF8String, head.git_oid, 0, NULL);
+			expect(@(status)).to(equal(@0));
+			git_reference_free(reference);
+			expect(@(git_repository_set_head(source.git_repository, name.UTF8String))).to(equal(@0));
+			GTRepository *clone = [GTRepository cloneFromURL:originURL toWorkingDirectory:workdirURL
+				options:@{ GTRepositoryCloneOptionsBare: @YES } error:&error transferProgressBlock:nil];
+			expect(clone).notTo(beNil());
+			expect(error).to(beNil());
+			if (clone == nil) return;
+			expect(@(clone.isBare)).to(beTruthy());
+			expect(clone.gitDirectoryURL.URLByResolvingSymlinksInPath.path).to(equal(workdirURL.URLByResolvingSymlinksInPath.path));
+			expect([clone headReferenceWithError:NULL].targetOID.SHA).to(equal(@"36060c58702ed4c2a40832c51758d5344201d89a"));
+			expect([GTRemote remoteWithName:@"origin" inRepository:clone error:NULL].URLString).to(equal(originURL.path));
+			expect([clone referenceNamesWithError:NULL]).to(contain(name));
 		});
 
 		it(@"should accept a working directory URL without a scheme", ^{
@@ -800,6 +948,19 @@ describe(@"+cloneFromURL:toWorkingDirectory:options:error:transferProgressBlock:
 			expect(clone).notTo(beNil());
 			expect(error).to(beNil());
 			expect(clone.fileURL.URLByResolvingSymlinksInPath.path).to(equal(workdirURL.URLByResolvingSymlinksInPath.path));
+		});
+
+		it(@"should return an argument error for scheme-less tilde URLs", ^{
+			for (NSString *path in @[ @"~", @"~/Checkout", @"~someone/Checkout" ]) {
+				NSError *error = nil;
+				GTRepository *clone = [GTRepository cloneFromURL:originURL toWorkingDirectory:[NSURL URLWithString:path]
+					options:nil error:&error transferProgressBlock:nil];
+				expect(clone).to(beNil());
+				expect(error.domain).to(equal(GTGitErrorDomain));
+				expect(@(error.code)).to(equal(@(GIT_ERROR)));
+				NSError *cause = error.userInfo[NSUnderlyingErrorKey];
+				expect(@(cause.code)).to(equal(@(EINVAL)));
+			}
 		});
 
 		it(@"should create missing parents without world write, as libgit2 does", ^{

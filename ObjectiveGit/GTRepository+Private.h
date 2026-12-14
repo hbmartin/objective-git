@@ -21,7 +21,17 @@ NS_ASSUME_NONNULL_BEGIN
 /// freeing the repository, if it uses another object ID format.
 BOOL GTRepositoryEnsureSupportedObjectFormat(git_repository *repository, NSError **error);
 
+typedef int (^GTCloneRenameBlock)(int source, const char *sourceName, int destination, const char *destinationName);
+
 @interface GTRepository ()
+
+/// Internal entry point so publication failures can be supplied per clone.
++ (instancetype _Nullable)gt_cloneFromURL:(NSURL *)originURL
+	toWorkingDirectory:(NSURL *)workdirURL
+	options:(NSDictionary * _Nullable)options
+	error:(NSError **)error
+	transferProgressBlock:(void (^ _Nullable)(const git_indexer_progress *, BOOL *stop))transferProgressBlock
+	renameEntry:(GTCloneRenameBlock)renameEntry;
 
 - (id _Nullable)lookUpObjectByGitOid:(const git_oid *)oid objectType:(GTObjectType)type error:(NSError **)error;
 - (id _Nullable)lookUpObjectByGitOid:(const git_oid *)oid error:(NSError **)error;
