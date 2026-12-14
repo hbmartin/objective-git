@@ -810,24 +810,33 @@ describe(@"+cloneFromURL:toWorkingDirectory:options:error:transferProgressBlock:
 			expect(@([NSFileManager.defaultManager fileExistsAtPath:workdirURL.path])).to(beFalsy());
 		});
 
-		it(@"should refuse a working directory URL that isn't a path", ^{
-			NSError *error = nil;
-			GTRepository *clone = [GTRepository cloneFromURL:originURL toWorkingDirectory:[NSURL URLWithString:@"https://example.com/repo"] options:nil error:&error transferProgressBlock:nil];
-			expect(clone).to(beNil());
-			expect(error.domain).to(equal(NSCocoaErrorDomain));
-			expect(@(error.code)).to(equal(@(NSFileWriteUnsupportedSchemeError)));
-
-			error = nil;
-			clone = [GTRepository cloneFromURL:originURL toWorkingDirectory:[NSURL URLWithString:@"https://example.com"] options:nil error:&error transferProgressBlock:nil];
-			expect(clone).to(beNil());
-			expect(@(error.code)).to(equal(@(NSFileWriteUnsupportedSchemeError)));
+		it(@"should refuse a working directory URL that isn't a local path", ^{
+			// A scheme other than file, another host with or without a scheme,
+			// and a file URL with no path.
+			for (NSString *string in @[ @"https://example.com/repo", @"//example.com/repo", @"file://example.com/repo", @"file://" ]) {
+				NSURL *url = [NSURL URLWithString:string];
+				expect(url).notTo(beNil());
+				NSError *error = nil;
+				GTRepository *clone = [GTRepository cloneFromURL:originURL toWorkingDirectory:url options:nil error:&error transferProgressBlock:nil];
+				expect(clone).to(beNil());
+				expect(error.domain).to(equal(NSCocoaErrorDomain));
+				expect(@(error.code)).to(equal(@(NSFileWriteUnsupportedSchemeError)));
+			}
 		});
 
-		it(@"should accept a working directory URL without a scheme", ^{
+		it(@"should accept a working directory URL without a scheme or with localhost as its host", ^{
 			NSURL *schemelessURL = [NSURL URLWithString:workdirURL.path];
 			expect(schemelessURL.scheme).to(beNil());
 			NSError *error = nil;
 			GTRepository *clone = [GTRepository cloneFromURL:originURL toWorkingDirectory:schemelessURL options:nil error:&error transferProgressBlock:nil];
+			expect(clone).notTo(beNil());
+			expect(error).to(beNil());
+
+			NSString *localhostPath = [QuickSpec.current.tempDirectoryFileURL URLByAppendingPathComponent:@"localhost-repo"].path;
+			NSURL *localhostURL = [NSURL URLWithString:[@"file://localhost" stringByAppendingString:localhostPath]];
+			expect(localhostURL.host).to(equal(@"localhost"));
+			error = nil;
+			clone = [GTRepository cloneFromURL:originURL toWorkingDirectory:localhostURL options:nil error:&error transferProgressBlock:nil];
 			expect(clone).notTo(beNil());
 			expect(error).to(beNil());
 		});

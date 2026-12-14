@@ -437,8 +437,11 @@ static int GTCloneUpdateRefsCallback(const char *refname, const git_oid *oldOID,
 
 + (instancetype _Nullable)cloneFromURL:(NSURL *)originURL toWorkingDirectory:(NSURL *)workdirURL options:(NSDictionary * _Nullable)options error:(NSError **)error transferProgressBlock:(void (^ _Nullable)(const git_indexer_progress *, BOOL *stop))transferProgressBlock {
 	// A URL with no scheme, such as [NSURL URLWithString:@"/path"], is taken as
-	// a path, as libgit2 would take it.
-	if (workdirURL.path.length == 0 || (workdirURL.scheme != nil && !workdirURL.isFileURL)) {
+	// a path, as libgit2 would take it. A host other than localhost, as in
+	// //example.com/path or file://example.com/path, names another machine.
+	NSString *host = workdirURL.host;
+	BOOL remoteHost = host.length > 0 && [host caseInsensitiveCompare:@"localhost"] != NSOrderedSame;
+	if (workdirURL.path.length == 0 || remoteHost || (workdirURL.scheme != nil && !workdirURL.isFileURL)) {
 		if (error != NULL) *error = [NSError errorWithDomain:NSCocoaErrorDomain code:NSFileWriteUnsupportedSchemeError userInfo:@{ NSLocalizedDescriptionKey: NSLocalizedString(@"Invalid file path URL to clone into.", @"") }];
 		return nil;
 	}
