@@ -200,13 +200,21 @@ API needs no changes; code touching the raw handle must rename the
 - SHA-256 repositories are refused. libgit2 2.0 can open them, but
   ObjectiveGit still treats object IDs as SHA-1, so opening, initializing or
   cloning one fails with a `GIT_ENOTSUPPORTED` error, much as libgit2 1.9
-  refused them. ObjectiveGit stages clones on the destination volume and
-  checks the object format before checkout. A refused clone leaves the
-  destination untouched and skips checkout callbacks. A successful clone
-  appears at its final location after checkout. Progress callbacks can run
-  before files appear there. Publishing into an existing empty directory
-  replaces the directory while preserving its metadata, so open directory
-  handles must be reopened.
+  refused them. libgit2 only learns the object format once a clone has
+  connected, so `+cloneFromURL:toWorkingDirectory:...` builds each clone in
+  a hidden `.gtclone-XXXXXX` folder inside the destination, checks the
+  format before checking out, and only then moves the repository's files
+  into the destination. A refused clone skips the checkout and its
+  callbacks, and leaves an existing destination as it was. A missing
+  destination is created when the clone starts, as git_clone did, and is
+  removed again with any parents it needed if the clone fails or is
+  refused. While the clone runs, the destination holds only the hidden
+  folder; progress callbacks run before the repository's files appear.
+  The destination folder itself is never replaced. Files that something
+  else writes into it meanwhile, such as Finder's `.DS_Store`, are kept
+  beside the clone, but one that takes a name the clone needs fails it
+  with `GIT_EEXISTS`. The working directory URL may be any URL with an
+  absolute path, as before.
   `-initWithGitRepository:` frees a SHA-256 repository it is handed and returns
   nil. `GTOID` itself now handles both kinds of ID: `-SHA` returns all 64
   characters of a SHA-256 ID, and a 64-character string parses as SHA-256.
