@@ -574,6 +574,42 @@ describe(@"SHA-256 repositories", ^{
 		expect([fileManager contentsOfDirectoryAtPath:destinationURL.path error:NULL]).to(beEmpty());
 	});
 
+	it(@"should be refused by +cloneFromURL:toWorkingDirectory:options:error:transferProgressBlock: before the transfer reaches the caller, with GTRepositoryCloneOptionsCloneLocal", ^{
+		NSFileManager *fileManager = NSFileManager.defaultManager;
+		for (NSNumber *existing in @[ @NO, @YES ]) {
+			NSURL *destinationURL = [QuickSpec.current.tempDirectoryFileURL URLByAppendingPathComponent:[NSString stringWithFormat:@"sha256-transport-%@", existing]];
+			if (existing.boolValue) {
+				BOOL created = [fileManager createDirectoryAtURL:destinationURL withIntermediateDirectories:NO attributes:nil error:NULL];
+				expect(@(created)).to(beTruthy());
+			}
+
+			__block BOOL transferCalled = NO;
+			__block BOOL checkoutCalled = NO;
+			GTCheckoutOptions *checkout = [GTCheckoutOptions checkoutOptionsWithStrategy:GTCheckoutStrategySafe progressBlock:^(NSString *path, NSUInteger completedSteps, NSUInteger totalSteps) {
+				checkoutCalled = YES;
+			}];
+			NSDictionary *cloneOptions = @{
+				GTRepositoryCloneOptionsCloneLocal: @YES,
+				GTRepositoryCloneOptionsCheckoutOptions: checkout,
+			};
+			NSError *error = nil;
+			GTRepository *repo = [GTRepository cloneFromURL:repoURL toWorkingDirectory:destinationURL options:cloneOptions error:&error transferProgressBlock:^(const git_indexer_progress *progress, BOOL *stop) {
+				transferCalled = YES;
+			}];
+			expect(repo).to(beNil());
+			expect(error.domain).to(equal(GTGitErrorDomain));
+			expect(@(error.code)).to(equal(@(GIT_ENOTSUPPORTED)));
+			expect(@(transferCalled)).to(beFalsy());
+			expect(@(checkoutCalled)).to(beFalsy());
+
+			if (existing.boolValue) {
+				expect([fileManager contentsOfDirectoryAtPath:destinationURL.path error:NULL]).to(beEmpty());
+			} else {
+				expect(@([fileManager fileExistsAtPath:destinationURL.path])).to(beFalsy());
+			}
+		}
+	});
+
 	it(@"should be refused by +cloneFromURL:toWorkingDirectory:options:error:transferProgressBlock: when the repository has no refs", ^{
 		// A clone of an empty repository fetches no refs, so it is refused
 		// only after git_clone returns.
@@ -589,21 +625,23 @@ describe(@"SHA-256 repositories", ^{
 		git_repository_free(emptyRepository);
 
 		NSFileManager *fileManager = NSFileManager.defaultManager;
-		for (NSNumber *bare in @[ @NO, @YES ]) {
-			NSURL *missingURL = [QuickSpec.current.tempDirectoryFileURL URLByAppendingPathComponent:[NSString stringWithFormat:@"sha256-empty-missing-%@", bare]];
+		for (NSNumber *cloneLocal in @[ @NO, @YES ]) for (NSNumber *bare in @[ @NO, @YES ]) {
+			NSDictionary *cloneOptions = @{ GTRepositoryCloneOptionsBare: bare, GTRepositoryCloneOptionsCloneLocal: cloneLocal };
+			NSURL *missingURL = [QuickSpec.current.tempDirectoryFileURL URLByAppendingPathComponent:[NSString stringWithFormat:@"sha256-empty-missing-%@-%@", cloneLocal, bare]];
 			NSError *error = nil;
-			GTRepository *repo = [GTRepository cloneFromURL:emptyURL toWorkingDirectory:missingURL options:@{ GTRepositoryCloneOptionsBare: bare } error:&error transferProgressBlock:nil];
+			GTRepository *repo = [GTRepository cloneFromURL:emptyURL toWorkingDirectory:missingURL options:cloneOptions error:&error transferProgressBlock:nil];
 			expect(repo).to(beNil());
 			expect(error.domain).to(equal(GTGitErrorDomain));
 			expect(@(error.code)).to(equal(@(GIT_ENOTSUPPORTED)));
 			expect(@([fileManager fileExistsAtPath:missingURL.path])).to(beFalsy());
 
-			NSURL *existingURL = [QuickSpec.current.tempDirectoryFileURL URLByAppendingPathComponent:[NSString stringWithFormat:@"sha256-empty-existing-%@", bare]];
+			NSURL *existingURL = [QuickSpec.current.tempDirectoryFileURL URLByAppendingPathComponent:[NSString stringWithFormat:@"sha256-empty-existing-%@-%@", cloneLocal, bare]];
 			BOOL created = [fileManager createDirectoryAtURL:existingURL withIntermediateDirectories:NO attributes:nil error:NULL];
 			expect(@(created)).to(beTruthy());
 			error = nil;
-			repo = [GTRepository cloneFromURL:emptyURL toWorkingDirectory:existingURL options:@{ GTRepositoryCloneOptionsBare: bare } error:&error transferProgressBlock:nil];
+			repo = [GTRepository cloneFromURL:emptyURL toWorkingDirectory:existingURL options:cloneOptions error:&error transferProgressBlock:nil];
 			expect(repo).to(beNil());
+			expect(error.domain).to(equal(GTGitErrorDomain));
 			expect(@(error.code)).to(equal(@(GIT_ENOTSUPPORTED)));
 			expect(@([fileManager fileExistsAtPath:existingURL.path])).to(beTruthy());
 			expect([fileManager contentsOfDirectoryAtPath:existingURL.path error:NULL]).to(beEmpty());
@@ -724,6 +762,23 @@ describe(@"+cloneFromURL:toWorkingDirectory:options:error:transferProgressBlock:
 			expect([NSFileManager.defaultManager contentsOfDirectoryAtPath:workdirURL.path error:NULL]).to(equal(@[ @".git" ]));
 		});
 
+		it(@"should clone without a checkout when checkout is disabled and checkout options are given", ^{
+			__block BOOL checkoutCalled = NO;
+			GTCheckoutOptions *checkout = [GTCheckoutOptions checkoutOptionsWithStrategy:GTCheckoutStrategySafe progressBlock:^(NSString *path, NSUInteger completedSteps, NSUInteger totalSteps) {
+				checkoutCalled = YES;
+			}];
+			NSDictionary *cloneOptions = @{
+				GTRepositoryCloneOptionsPerformCheckout: @NO,
+				GTRepositoryCloneOptionsCheckoutOptions: checkout,
+			};
+			NSError *error = nil;
+			GTRepository *clone = [GTRepository cloneFromURL:originURL toWorkingDirectory:workdirURL options:cloneOptions error:&error transferProgressBlock:nil];
+			expect(clone).notTo(beNil());
+			expect(error).to(beNil());
+			expect(@(checkoutCalled)).to(beFalsy());
+			expect([NSFileManager.defaultManager contentsOfDirectoryAtPath:workdirURL.path error:NULL]).to(equal(@[ @".git" ]));
+		});
+
 		it(@"should remove the destination it created when the transfer or checkout is cancelled", ^{
 			NSError *error = nil;
 			GTRepository *clone = [GTRepository cloneFromURL:originURL toWorkingDirectory:workdirURL options:@{ GTRepositoryCloneOptionsCloneLocal: @YES } error:&error transferProgressBlock:^(const git_indexer_progress *progress, BOOL *stop) {
@@ -741,6 +796,40 @@ describe(@"+cloneFromURL:toWorkingDirectory:options:error:transferProgressBlock:
 			expect(clone).to(beNil());
 			expect(@(error.code)).to(equal(@(GIT_EUSER)));
 			expect(@([NSFileManager.defaultManager fileExistsAtPath:workdirURL.path])).to(beFalsy());
+		});
+
+		it(@"should report a checkout cancelled with a positive value as that value", ^{
+			GTCheckoutOptions *checkout = [GTCheckoutOptions checkoutOptionsWithStrategy:GTCheckoutStrategySafe notifyFlags:GTCheckoutNotifyUpdated notifyBlock:^int(GTCheckoutNotifyFlags why, NSString *path, GTDiffFile *baseline, GTDiffFile *target, GTDiffFile *workdir) {
+				return 1;
+			}];
+			NSError *error = nil;
+			GTRepository *clone = [GTRepository cloneFromURL:originURL toWorkingDirectory:workdirURL options:@{ GTRepositoryCloneOptionsCheckoutOptions: checkout } error:&error transferProgressBlock:nil];
+			expect(clone).to(beNil());
+			expect(error.domain).to(equal(GTGitErrorDomain));
+			expect(@(error.code)).to(equal(@1));
+			expect(@([NSFileManager.defaultManager fileExistsAtPath:workdirURL.path])).to(beFalsy());
+		});
+
+		it(@"should refuse a working directory URL that isn't a path", ^{
+			NSError *error = nil;
+			GTRepository *clone = [GTRepository cloneFromURL:originURL toWorkingDirectory:[NSURL URLWithString:@"https://example.com/repo"] options:nil error:&error transferProgressBlock:nil];
+			expect(clone).to(beNil());
+			expect(error.domain).to(equal(NSCocoaErrorDomain));
+			expect(@(error.code)).to(equal(@(NSFileWriteUnsupportedSchemeError)));
+
+			error = nil;
+			clone = [GTRepository cloneFromURL:originURL toWorkingDirectory:[NSURL URLWithString:@"https://example.com"] options:nil error:&error transferProgressBlock:nil];
+			expect(clone).to(beNil());
+			expect(@(error.code)).to(equal(@(NSFileWriteUnsupportedSchemeError)));
+		});
+
+		it(@"should accept a working directory URL without a scheme", ^{
+			NSURL *schemelessURL = [NSURL URLWithString:workdirURL.path];
+			expect(schemelessURL.scheme).to(beNil());
+			NSError *error = nil;
+			GTRepository *clone = [GTRepository cloneFromURL:originURL toWorkingDirectory:schemelessURL options:nil error:&error transferProgressBlock:nil];
+			expect(clone).notTo(beNil());
+			expect(error).to(beNil());
 		});
 
 		it(@"should ignore the deprecated transport flags option", ^{

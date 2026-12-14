@@ -200,9 +200,12 @@ API needs no changes; code touching the raw handle must rename the
 - SHA-256 repositories are refused. libgit2 2.0 can open them, but
   ObjectiveGit still treats object IDs as SHA-1, so opening, initializing or
   cloning one fails with a `GIT_ENOTSUPPORTED` error, much as libgit2 1.9
-  refused them. A clone is refused once it has fetched the repository's refs,
-  before checkout, so checkout callbacks don't run; transfer progress
-  callbacks may. libgit2 then removes what the clone wrote, as it does for
+  refused them. A clone from a remote, or with
+  `GTRepositoryCloneOptionsCloneLocal`, is refused as its transfer starts,
+  before the transfer progress block runs. A default local clone is refused
+  once its refs are copied. For a repository with a branch or tag, this is
+  before checkout, so checkout callbacks don't run. libgit2 then removes what
+  the clone wrote, as it does for
   any failed or cancelled clone: the destination if the clone created it,
   otherwise everything in it, including files something else wrote there
   meanwhile. Parent folders the clone created stay.
@@ -223,6 +226,18 @@ On success, one default-level line is written to the unified log with the
 libgit2 version and enabled features. Both messages use the log subsystem
 `org.libgit2.objective-git` (category `init`), which you can filter in
 Console.app or with `log stream` for support diagnostics.
+
+### Cloning
+
+- `GTRepositoryCloneOptionsPerformCheckout: @NO` now skips checkout even when
+  `GTRepositoryCloneOptionsCheckoutOptions` is also given. The checkout options
+  used to win.
+- `+cloneFromURL:toWorkingDirectory:options:error:transferProgressBlock:`
+  refuses a working directory URL with a non-file scheme or no path, with
+  `NSFileWriteUnsupportedSchemeError` in `NSCocoaErrorDomain`. It used to clone
+  into the URL's path, so `https://example.com/repo` cloned into `/repo`. A URL
+  with no scheme, such as `[NSURL URLWithString:@"/path"]`, is still taken as a
+  path.
 
 ### Credential callback error reporting
 

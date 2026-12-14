@@ -385,9 +385,34 @@ static BOOL GTRepositoryCheckReinitialization(NSString *gitDirectory, NSString *
 
 typedef void(^GTTransferProgressBlock)(const git_indexer_progress *progress, BOOL *stop);
 
+struct GTClonePayload {
+	GTCredentialAcquireCallbackInfo credProvider;
+	__unsafe_unretained GTTransferProgressBlock transferProgressBlock;
+	// The repository being cloned into, recorded by remoteCreate().
+	git_repository *repository;
+	// Set when a callback refuses the remote's object format. libgit2 can
+	// replace the callback's error code (update_tips_for_spec() returns -1),
+	// so the refusal is recorded here.
+	BOOL refusedObjectFormat;
+};
+
+static int GTCloneRefuseObjectFormat(struct GTClonePayload *pld) {
+	pld->refusedObjectFormat = YES;
+	git_error_set_str(GIT_ERROR_REPOSITORY, "ObjectiveGit does not support SHA-256 repositories yet");
+	return GIT_ENOTSUPPORTED;
+}
+
+// A clone of a remote, or one with GTRepositoryCloneOptionsCloneLocal, learns
+// the object format when it connects, before it fetches. Refusing on the first
+// progress report stops it before it downloads the rest of the pack. A
+// default local clone copies the objects without reporting progress, so
+// GTCloneUpdateRefsCallback() refuses that one.
 static int transferProgressCallback(const git_indexer_progress *progress, void *payload) {
 	if (payload == NULL) return 0;
 	struct GTClonePayload *pld = payload;
+	if (pld->repository != NULL && git_repository_oid_type(pld->repository) != GIT_OID_SHA1) {
+		return GTCloneRefuseObjectFormat(pld);
+	}
 	if (pld->transferProgressBlock == NULL) return 0;
 
 	BOOL stop = NO;
@@ -395,39 +420,28 @@ static int transferProgressCallback(const git_indexer_progress *progress, void *
 	return (stop ? GIT_EUSER : 0);
 }
 
-struct GTClonePayload {
-	GTCredentialAcquireCallbackInfo credProvider;
-	__unsafe_unretained GTTransferProgressBlock transferProgressBlock;
-	// Set when GTCloneUpdateRefsCallback refuses the remote's object format.
-	BOOL refusedObjectFormat;
-};
-
-static int remoteCreate(git_remote **remote, git_repository *repo, const char *name, const char *url, void *payload)
-{
-	int error;
-	if ((error = git_remote_create(remote, repo, name, url)) < 0)
-		return error;
-
-	return GIT_OK;
+static int remoteCreate(git_remote **remote, git_repository *repo, const char *name, const char *url, void *payload) {
+	if (payload != NULL) {
+		((struct GTClonePayload *)payload)->repository = repo;
+	}
+	return git_remote_create(remote, repo, name, url);
 }
-
-struct GTRemoteCreatePayload {
-	git_remote_callbacks remoteCallbacks;
-};
 
 // libgit2 calls this for each ref a clone fetches, after it has learned the
 // remote's object format and before it checks anything out. Failing here makes
 // git_clone fail and remove what it wrote, as it does for any failed clone.
 static int GTCloneUpdateRefsCallback(const char *refname, const git_oid *oldOID, const git_oid *newOID, git_refspec *spec, void *payload) {
-	if (newOID == NULL || newOID->type == GIT_OID_SHA1) return 0;
-
-	struct GTClonePayload *pld = payload;
-	pld->refusedObjectFormat = YES;
-	git_error_set_str(GIT_ERROR_REPOSITORY, "ObjectiveGit does not support SHA-256 repositories yet");
-	return GIT_ENOTSUPPORTED;
+	if (payload == NULL || newOID == NULL || newOID->type == GIT_OID_SHA1) return 0;
+	return GTCloneRefuseObjectFormat(payload);
 }
 
 + (instancetype _Nullable)cloneFromURL:(NSURL *)originURL toWorkingDirectory:(NSURL *)workdirURL options:(NSDictionary * _Nullable)options error:(NSError **)error transferProgressBlock:(void (^ _Nullable)(const git_indexer_progress *, BOOL *stop))transferProgressBlock {
+	// A URL with no scheme, such as [NSURL URLWithString:@"/path"], is taken as
+	// a path, as libgit2 would take it.
+	if (workdirURL.path.length == 0 || (workdirURL.scheme != nil && !workdirURL.isFileURL)) {
+		if (error != NULL) *error = [NSError errorWithDomain:NSCocoaErrorDomain code:NSFileWriteUnsupportedSchemeError userInfo:@{ NSLocalizedDescriptionKey: NSLocalizedString(@"Invalid file path URL to clone into.", @"") }];
+		return nil;
+	}
 
 	git_clone_options cloneOptions = GIT_CLONE_OPTIONS_INIT;
 
@@ -440,10 +454,12 @@ static int GTCloneUpdateRefsCallback(const char *refname, const git_oid *oldOID,
 	// git_checkoutOptions points into checkoutOptions, so keep it alive until
 	// git_clone returns.
 	__attribute__((objc_precise_lifetime)) GTCheckoutOptions *checkoutOptions = options[GTRepositoryCloneOptionsCheckoutOptions];
-	if (checkoutOptions != nil) {
+	if (!doCheckout) {
+		cloneOptions.checkout_opts.checkout_strategy = GIT_CHECKOUT_NONE;
+	} else if (checkoutOptions != nil) {
 		cloneOptions.checkout_opts = *(checkoutOptions.git_checkoutOptions);
 	} else {
-		cloneOptions.checkout_opts.checkout_strategy = doCheckout ? GIT_CHECKOUT_SAFE : GIT_CHECKOUT_NONE;
+		cloneOptions.checkout_opts.checkout_strategy = GIT_CHECKOUT_SAFE;
 	}
 
 	GTCredentialProvider *provider = options[GTRepositoryCloneOptionsCredentialProvider];
@@ -465,6 +481,7 @@ static int GTCloneUpdateRefsCallback(const char *refname, const git_oid *oldOID,
 	fetchOptions.callbacks.payload = &payload;
 	cloneOptions.fetch_opts = fetchOptions;
 	cloneOptions.remote_cb = remoteCreate;
+	cloneOptions.remote_cb_payload = &payload;
 
 	BOOL localClone = [options[GTRepositoryCloneOptionsCloneLocal] boolValue];
 	if (localClone) {
@@ -490,7 +507,8 @@ static int GTCloneUpdateRefsCallback(const char *refname, const git_oid *oldOID,
 	BOOL destinationExisted = [fileManager fileExistsAtPath:workingDirectoryPath];
 	git_repository *repository = NULL;
 	int gitError = git_clone(&repository, remoteURL, workingDirectoryPath.fileSystemRepresentation, &cloneOptions);
-	if (gitError < GIT_OK) {
+	// A callback can make git_clone return a positive value.
+	if (gitError != GIT_OK || repository == NULL) {
 		if (payload.refusedObjectFormat) {
 			GTSetUnsupportedObjectFormatError([NSString stringWithFormat:@"Failed to clone the repository to %@.", workingDirectoryPath], error);
 		} else if (error != NULL) {
@@ -499,10 +517,11 @@ static int GTCloneUpdateRefsCallback(const char *refname, const git_oid *oldOID,
 		return nil;
 	}
 
-	// A remote with no refs never reaches GTCloneUpdateRefsCallback, so a
-	// SHA-256 clone of one succeeds. Nothing was checked out, so remove what
-	// the clone wrote as libgit2 does when a clone fails: the destination if
-	// the clone created it, otherwise everything in it.
+	// A repository with no refs transfers nothing and updates no refs, so it
+	// reaches neither callback and a SHA-256 clone of one succeeds. Nothing
+	// was checked out, so remove what the clone wrote as libgit2 does when a
+	// clone fails: the destination if the clone created it, otherwise
+	// everything in it.
 	if (git_repository_oid_type(repository) != GIT_OID_SHA1) {
 		git_repository_free(repository);
 		if (destinationExisted) {
