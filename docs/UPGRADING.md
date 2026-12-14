@@ -213,16 +213,19 @@ API needs no changes; code touching the raw handle must rename the
   For a repository with a branch or tag, each of these fails with
   `GIT_ENOTSUPPORTED` before checkout, so checkout callbacks don't run. A
   repository whose only ref is a detached `HEAD` is not refused early. A
-  default local clone of one checks it out and is then refused, or fails with
-  the error a checkout callback returns to cancel it. Other clones of one
-  fail with libgit2's own error, such as `GIT_ENOTFOUND`, before checkout.
+  default local clone of one checks it out, if checkout is enabled and the
+  clone isn't bare, and is then refused, or fails with the error a checkout
+  callback returns to cancel it. Other clones of one fail with libgit2's own
+  error, such as `GIT_ENOTFOUND`, before checkout.
 
-  In every case, what the clone wrote to its destination is removed, as
-  libgit2 does for any failed or cancelled clone: the destination if the
-  clone created it, otherwise everything in it, including files something
-  else wrote there meanwhile. Parent folders the clone created stay, and so
-  do files a detached `HEAD` checkout wrote to a `target_directory` outside
-  the destination.
+  A destination that isn't empty is refused with `GIT_EEXISTS` before
+  anything is written. Once a clone has started writing, what it wrote is
+  removed on a best-effort basis, as libgit2 does for any failed or cancelled
+  clone: the destination if the clone created it, otherwise everything in it,
+  including files something else wrote there meanwhile. Errors while
+  removing are ignored. Parent folders the clone created stay, and so do
+  files a detached `HEAD` checkout wrote to a `target_directory` outside the
+  destination.
 
   `-initWithGitRepository:` frees a SHA-256 repository it is handed and returns
   nil. `GTOID` itself now handles both kinds of ID: `-SHA` returns all 64
