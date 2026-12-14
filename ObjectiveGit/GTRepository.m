@@ -28,6 +28,7 @@
 //
 
 #import "GTRepository.h"
+
 #import "GTRepository+Private.h"
 
 #import "GTBlob.h"
@@ -60,6 +61,9 @@
 
 #import "git2.h"
 #import "git2/sys/errors.h"
+
+#include <sys/stat.h>
+#include <unistd.h>
 
 #pragma clang diagnostic push
 #pragma clang diagnostic ignored "-Wdeprecated-declarations"
@@ -110,6 +114,22 @@ BOOL GTRepositoryEnsureSupportedObjectFormat(git_repository *repository, NSError
 	if (error != NULL) *error = [NSError git_errorFor:GIT_ENOTSUPPORTED description:[NSString stringWithFormat:@"Failed to open the repository at %@.", path] failureReason:@"The repository uses SHA-256 object IDs, which ObjectiveGit does not support yet."];
 	return NO;
 }
+
+// What a clone wrote, recorded before the repository is freed, so that a
+// refusal can undo the clone without touching anything else in its
+// destination.
+@interface GTClonedPaths : NSObject
+// The repository's own directory: <destination>/.git, or the destination
+// itself for a bare clone.
+@property (nonatomic, copy) NSString *gitDirectory;
+@property (nonatomic, copy) NSString *workingDirectory;
+// The checkout's paths relative to workingDirectory, or nil when the index
+// that records them could not be read.
+@property (nonatomic, copy) NSArray<NSString *> *checkoutPaths;
+@end
+
+@implementation GTClonedPaths
+@end
 
 @implementation GTRepository
 
@@ -204,20 +224,86 @@ static BOOL GTRepositoryCheckReinitialization(NSString *gitDirectory, NSString *
 	return NO;
 }
 
-// Removes what a clone into path wrote, as git_clone() does when a clone
-// fails (git_futils_rmdir_r()): path itself if the clone created it, or else
-// only its contents, since git_clone() accepts an existing directory only if
-// it is empty. Errors are ignored, as libgit2 ignores them.
-static void GTRemoveRefusedClone(NSString *path, BOOL keepDirectory) {
+static GTClonedPaths *GTClonedPathsOfRepository(git_repository *repository) {
+	GTClonedPaths *cloned = [[GTClonedPaths alloc] init];
+	cloned.gitDirectory = @(git_repository_path(repository));
+	if (git_repository_is_bare(repository) || git_repository_workdir(repository) == NULL) return cloned;
+
+	cloned.workingDirectory = @(git_repository_workdir(repository));
+	git_index *index = NULL;
+	if (git_repository_index(&index, repository) != GIT_OK) return cloned;
 	NSFileManager *fileManager = NSFileManager.defaultManager;
-	if (!keepDirectory) {
-		[fileManager removeItemAtPath:path error:NULL];
-		return;
+	NSMutableArray<NSString *> *paths = [NSMutableArray array];
+	size_t count = git_index_entrycount(index);
+	for (size_t position = 0; position < count; position++) {
+		const git_index_entry *entry = git_index_get_byindex(index, position);
+		if (entry == NULL || entry->path == NULL) continue;
+		NSString *path = [fileManager stringWithFileSystemRepresentation:entry->path length:strlen(entry->path)];
+		if (path != nil) [paths addObject:path];
+	}
+	git_index_free(index);
+	cloned.checkoutPaths = paths;
+	return cloned;
+}
+
+// Every entry a bare clone writes, which is all that a refusal removes from
+// the destination of one.
+static NSArray<NSString *> *GTBareCloneEntries(void) {
+	return @[ @"HEAD", @"config", @"description", @"hooks", @"info", @"objects", @"refs", @"logs", @"packed-refs", @"FETCH_HEAD", @"ORIG_HEAD", @"branches", @"shallow", @"index", @"reftable" ];
+}
+
+// Removes what a refused clone wrote into path, and only that, so that
+// anything another process wrote there meanwhile survives:
+// - each file the checkout wrote, then each of its folders once empty;
+// - the repository's own directory;
+// - path itself, if the clone created it and it is now empty.
+// libgit2 removes the whole destination when a clone fails, which this does
+// not copy: the refusal comes after a successful clone, and the destination
+// may no longer be the clone's alone. Returns NO when the checkout could not
+// be identified, so its files were left in place. Errors are otherwise
+// ignored, as libgit2 ignores them.
+static BOOL GTRemoveRefusedClone(GTClonedPaths *cloned, NSString *path, BOOL destinationExisted) {
+	NSFileManager *fileManager = NSFileManager.defaultManager;
+	BOOL removedCheckout = YES;
+
+	if (cloned.workingDirectory != nil) {
+		if (cloned.checkoutPaths == nil) {
+			removedCheckout = NO;
+		}
+		NSMutableSet<NSString *> *folders = [NSMutableSet set];
+		for (NSString *relativePath in cloned.checkoutPaths) {
+			NSString *file = [cloned.workingDirectory stringByAppendingPathComponent:relativePath];
+			struct stat info;
+			if (lstat(file.fileSystemRepresentation, &info) == 0) {
+				if (S_ISDIR(info.st_mode)) {
+					// A submodule's empty checkout folder.
+					[folders addObject:relativePath];
+				} else {
+					unlink(file.fileSystemRepresentation);
+				}
+			}
+			for (NSString *folder = relativePath.stringByDeletingLastPathComponent; folder.length > 0; folder = folder.stringByDeletingLastPathComponent) {
+				[folders addObject:folder];
+			}
+		}
+		// Deepest first, so that a folder empties before its parent is tried.
+		NSArray<NSString *> *deepestFirst = [folders.allObjects sortedArrayUsingComparator:^NSComparisonResult(NSString *first, NSString *second) {
+			return [@(second.pathComponents.count) compare:@(first.pathComponents.count)];
+		}];
+		for (NSString *folder in deepestFirst) {
+			rmdir([cloned.workingDirectory stringByAppendingPathComponent:folder].fileSystemRepresentation);
+		}
+		[fileManager removeItemAtPath:cloned.gitDirectory error:NULL];
+	} else {
+		for (NSString *name in GTBareCloneEntries()) {
+			[fileManager removeItemAtPath:[cloned.gitDirectory stringByAppendingPathComponent:name] error:NULL];
+		}
 	}
 
-	for (NSString *name in [fileManager contentsOfDirectoryAtPath:path error:NULL]) {
-		[fileManager removeItemAtPath:[path stringByAppendingPathComponent:name] error:NULL];
+	if (!destinationExisted) {
+		rmdir(path.fileSystemRepresentation);
 	}
+	return removedCheckout;
 }
 
 + (instancetype)initializeEmptyRepositoryAtFileURL:(NSURL *)localFileURL options:(NSDictionary *)optionsDict error:(NSError **)error {
@@ -483,7 +569,7 @@ struct GTRemoteCreatePayload {
 	}
 	NSString *workingDirectoryPath = workdirURL.path;
 	// git_clone only clones into a missing or empty directory. Which one it
-	// was decides how to undo the clone below.
+	// was decides whether undoing the clone below may remove the directory.
 	BOOL destinationExisted = [NSFileManager.defaultManager fileExistsAtPath:workingDirectoryPath];
 	git_repository *repository;
 	int gitError = git_clone(&repository, remoteURL, workingDirectoryPath.fileSystemRepresentation, &cloneOptions);
@@ -493,11 +579,17 @@ struct GTRemoteCreatePayload {
 	}
 	// libgit2 learns the remote's object format only once it has connected,
 	// and there's no callback between that and the fetch, so a SHA-256
-	// repository can only be refused once it is cloned. Undo the clone the
-	// way libgit2 undoes a failed one, so the destination can be cloned into
-	// again.
-	if (!GTRepositoryEnsureSupportedObjectFormat(repository, error)) {
-		GTRemoveRefusedClone(workingDirectoryPath, destinationExisted);
+	// repository can only be refused once it is cloned. Undo what the clone
+	// wrote, so the destination can be cloned into again.
+	if (git_repository_oid_type(repository) != GIT_OID_SHA1) {
+		// Read what the clone wrote before the refusal frees the repository.
+		GTClonedPaths *cloned = GTClonedPathsOfRepository(repository);
+		GTRepositoryEnsureSupportedObjectFormat(repository, error);
+		if (!GTRemoveRefusedClone(cloned, workingDirectoryPath, destinationExisted) && error != NULL && *error != nil) {
+			NSMutableDictionary *userInfo = [(*error).userInfo mutableCopy];
+			userInfo[NSLocalizedFailureReasonErrorKey] = [NSString stringWithFormat:@"%@ The files it checked out into %@ could not be identified, so they were left there.", (*error).localizedFailureReason ?: @"", workingDirectoryPath];
+			*error = [NSError errorWithDomain:(*error).domain code:(*error).code userInfo:userInfo];
+		}
 		return nil;
 	}
 
