@@ -405,15 +405,27 @@ describe(@"SHA-256 repositories", ^{
 		git_oid_t oidType = git_repository_oid_type(repository);
 		expect(@(oidType)).to(equal(@(GIT_OID_SHA256)));
 
-		// One commit with one file, so that a clone has something to check out.
+		// One commit with file.txt and dir/nested.txt, so that a clone has
+		// a file and a folder to check out.
 		const char *contents = "SHA-256\n";
 		git_oid blobOID;
 		gitError = git_blob_create_from_buffer(&blobOID, repository, contents, strlen(contents));
 		expect(@(gitError)).to(equal(@(GIT_OK)));
+		git_treebuilder *nestedBuilder = NULL;
+		gitError = git_treebuilder_new(&nestedBuilder, repository, NULL);
+		expect(@(gitError)).to(equal(@(GIT_OK)));
+		gitError = git_treebuilder_insert(NULL, nestedBuilder, "nested.txt", &blobOID, GIT_FILEMODE_BLOB);
+		expect(@(gitError)).to(equal(@(GIT_OK)));
+		git_oid nestedTreeOID;
+		gitError = git_treebuilder_write(&nestedTreeOID, nestedBuilder);
+		expect(@(gitError)).to(equal(@(GIT_OK)));
+		git_treebuilder_free(nestedBuilder);
 		git_treebuilder *builder = NULL;
 		gitError = git_treebuilder_new(&builder, repository, NULL);
 		expect(@(gitError)).to(equal(@(GIT_OK)));
 		gitError = git_treebuilder_insert(NULL, builder, "file.txt", &blobOID, GIT_FILEMODE_BLOB);
+		expect(@(gitError)).to(equal(@(GIT_OK)));
+		gitError = git_treebuilder_insert(NULL, builder, "dir", &nestedTreeOID, GIT_FILEMODE_TREE);
 		expect(@(gitError)).to(equal(@(GIT_OK)));
 		git_oid treeOID;
 		gitError = git_treebuilder_write(&treeOID, builder);
@@ -534,6 +546,56 @@ describe(@"SHA-256 repositories", ^{
 		GTRepository *retry = [GTRepository cloneFromURL:QuickSpec.current.bareFixtureRepository.gitDirectoryURL toWorkingDirectory:destinationURL options:nil error:&error transferProgressBlock:nil];
 		expect(retry).notTo(beNil());
 		expect(error).to(beNil());
+	});
+
+	it(@"should be refused by +cloneFromURL:toWorkingDirectory:options:error:transferProgressBlock:, keeping files that something else wrote into the destination meanwhile", ^{
+		NSURL *destinationURL = [QuickSpec.current.tempDirectoryFileURL URLByAppendingPathComponent:@"sha256-clone-shared"];
+		NSFileManager *fileManager = NSFileManager.defaultManager;
+
+		// Checkout reports progress before it writes the first file, by which
+		// time the clone has created the destination. Another process writes
+		// there now: one file beside the checkout and one in a folder the
+		// checkout also writes into.
+		__block BOOL planted = NO;
+		GTCheckoutOptions *checkoutOptions = [GTCheckoutOptions checkoutOptionsWithStrategy:GTCheckoutStrategySafe progressBlock:^(NSString *path, NSUInteger completedSteps, NSUInteger totalSteps) {
+			if (planted) return;
+			planted = YES;
+			[fileManager createDirectoryAtURL:[destinationURL URLByAppendingPathComponent:@"dir"] withIntermediateDirectories:YES attributes:nil error:NULL];
+			[@"theirs\n" writeToURL:[destinationURL URLByAppendingPathComponent:@"interloper.txt"] atomically:NO encoding:NSUTF8StringEncoding error:NULL];
+			[@"theirs\n" writeToURL:[destinationURL URLByAppendingPathComponent:@"dir/interloper.txt"] atomically:NO encoding:NSUTF8StringEncoding error:NULL];
+		}];
+
+		NSError *error = nil;
+		GTRepository *repo = [GTRepository cloneFromURL:repoURL toWorkingDirectory:destinationURL options:@{ GTRepositoryCloneOptionsCheckoutOptions: checkoutOptions } error:&error transferProgressBlock:nil];
+		expect(repo).to(beNil());
+		expect(error.domain).to(equal(GTGitErrorDomain));
+		expect(@(error.code)).to(equal(@(GIT_ENOTSUPPORTED)));
+		expect(@(planted)).to(beTruthy());
+
+		// The clone's own files and folders are gone; theirs are not, and
+		// neither are the folders that still hold them.
+		NSArray<NSString *> *remaining = [[fileManager subpathsOfDirectoryAtPath:destinationURL.path error:NULL] sortedArrayUsingSelector:@selector(compare:)];
+		expect(remaining).to(equal(@[ @"dir", @"dir/interloper.txt", @"interloper.txt" ]));
+	});
+
+	it(@"should be refused by +cloneFromURL:toWorkingDirectory:options:error:transferProgressBlock:, removing only the repository a bare clone wrote", ^{
+		NSURL *destinationURL = [QuickSpec.current.tempDirectoryFileURL URLByAppendingPathComponent:@"sha256-clone-bare"];
+		NSFileManager *fileManager = NSFileManager.defaultManager;
+		NSError *error = nil;
+		BOOL created = [fileManager createDirectoryAtURL:destinationURL withIntermediateDirectories:YES attributes:nil error:&error];
+		expect(@(created)).to(beTruthy());
+
+		GTRepository *repo = [GTRepository cloneFromURL:repoURL toWorkingDirectory:destinationURL options:@{ GTRepositoryCloneOptionsBare: @YES } error:&error transferProgressBlock:nil];
+		expect(repo).to(beNil());
+		expect(error.domain).to(equal(GTGitErrorDomain));
+		expect(@(error.code)).to(equal(@(GIT_ENOTSUPPORTED)));
+
+		// Outside expect(), whose block would get its own copy of isDirectory.
+		BOOL isDirectory = NO;
+		BOOL exists = [fileManager fileExistsAtPath:destinationURL.path isDirectory:&isDirectory];
+		expect(@(exists)).to(beTruthy());
+		expect(@(isDirectory)).to(beTruthy());
+		expect([fileManager contentsOfDirectoryAtPath:destinationURL.path error:NULL]).to(beEmpty());
 	});
 });
 
