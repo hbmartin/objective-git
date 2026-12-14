@@ -198,17 +198,32 @@ API needs no changes; code touching the raw handle must rename the
     used to rewrite the outer one's config and return the empty inner one.
   - A SHA-256 repository is refused before its config or HEAD changes.
 - SHA-256 repositories are refused. libgit2 2.0 can open them, but
-  ObjectiveGit still treats object IDs as SHA-1, so opening, initializing or
-  cloning one fails with a `GIT_ENOTSUPPORTED` error, much as libgit2 1.9
-  refused them. A clone from a remote, or with
-  `GTRepositoryCloneOptionsCloneLocal`, is refused as its transfer starts,
-  before the transfer progress block runs. A default local clone is refused
-  once its refs are copied. For a repository with a branch or tag, this is
-  before checkout, so checkout callbacks don't run. libgit2 then removes what
-  the clone wrote, as it does for
-  any failed or cancelled clone: the destination if the clone created it,
-  otherwise everything in it, including files something else wrote there
-  meanwhile. Parent folders the clone created stay.
+  ObjectiveGit still treats object IDs as SHA-1, so opening or initializing
+  one fails with a `GIT_ENOTSUPPORTED` error, much as libgit2 1.9 refused
+  them. Cloning one fails too:
+  - A clone from a remote, or with `GTRepositoryCloneOptionsCloneLocal`, is
+    refused at libgit2's first transfer progress report, before the transfer
+    progress block runs. A small pack may have arrived in full by then; a
+    larger one stops partway.
+  - A default local clone copies the objects without reporting progress, and
+    is refused as it copies the repository's refs.
+  - A clone of an empty repository transfers nothing and copies no refs, so
+    it is refused after libgit2 finishes it.
+
+  For a repository with a branch or tag, each of these fails with
+  `GIT_ENOTSUPPORTED` before checkout, so checkout callbacks don't run. A
+  repository whose only ref is a detached `HEAD` is not refused early. A
+  default local clone of one checks it out and is then refused, or fails with
+  the error a checkout callback returns to cancel it. Other clones of one
+  fail with libgit2's own error, such as `GIT_ENOTFOUND`, before checkout.
+
+  In every case, what the clone wrote to its destination is removed, as
+  libgit2 does for any failed or cancelled clone: the destination if the
+  clone created it, otherwise everything in it, including files something
+  else wrote there meanwhile. Parent folders the clone created stay, and so
+  do files a detached `HEAD` checkout wrote to a `target_directory` outside
+  the destination.
+
   `-initWithGitRepository:` frees a SHA-256 repository it is handed and returns
   nil. `GTOID` itself now handles both kinds of ID: `-SHA` returns all 64
   characters of a SHA-256 ID, and a 64-character string parses as SHA-256.
@@ -233,11 +248,12 @@ Console.app or with `log stream` for support diagnostics.
   `GTRepositoryCloneOptionsCheckoutOptions` is also given. The checkout options
   used to win.
 - `+cloneFromURL:toWorkingDirectory:options:error:transferProgressBlock:`
-  refuses a working directory URL with a non-file scheme or no path, with
-  `NSFileWriteUnsupportedSchemeError` in `NSCocoaErrorDomain`. It used to clone
-  into the URL's path, so `https://example.com/repo` cloned into `/repo`. A URL
-  with no scheme, such as `[NSURL URLWithString:@"/path"]`, is still taken as a
-  path.
+  refuses a working directory URL with a non-file scheme, a host other than
+  `localhost`, or no path, with `NSFileWriteUnsupportedSchemeError` in
+  `NSCocoaErrorDomain`. It used to clone into the URL's path, so
+  `https://example.com/repo`, `//example.com/repo` and
+  `file://example.com/repo` all cloned into `/repo`. A URL with no scheme,
+  such as `[NSURL URLWithString:@"/path"]`, is still taken as a path.
 
 ### Credential callback error reporting
 
