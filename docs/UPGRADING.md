@@ -200,11 +200,13 @@ API needs no changes; code touching the raw handle must rename the
 - SHA-256 repositories are refused. libgit2 2.0 can open them, but
   ObjectiveGit still treats object IDs as SHA-1, so opening, initializing or
   cloning one fails with a `GIT_ENOTSUPPORTED` error, much as libgit2 1.9
-  refused them. libgit2 only learns the object format once a clone has
-  connected, so a SHA-256 clone is refused after it finishes; ObjectiveGit then
-  removes what it wrote, as libgit2 does when a clone fails: the destination
-  if the clone created it, or only its contents if it was an empty directory
-  already. The destination can then be cloned into again.
+  refused them. ObjectiveGit stages clones on the destination volume and
+  checks the object format before checkout. A refused clone leaves the
+  destination untouched and skips checkout callbacks. A successful clone
+  appears at its final location after checkout. Progress callbacks can run
+  before files appear there. Publishing into an existing empty directory
+  replaces the directory while preserving its metadata, so open directory
+  handles must be reopened.
   `-initWithGitRepository:` frees a SHA-256 repository it is handed and returns
   nil. `GTOID` itself now handles both kinds of ID: `-SHA` returns all 64
   characters of a SHA-256 ID, and a 64-character string parses as SHA-256.
