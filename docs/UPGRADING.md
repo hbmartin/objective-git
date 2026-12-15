@@ -5,7 +5,8 @@ This guide covers migrating from the previous fork of ObjectiveGit (the
 fork is now rebased onto current `gitx/objective-git` master, so it
 includes upstream's own work since `85e73a6a` as well as the fork's
 changes. The headline change is the upgrade of the bundled libgit2 from
-**0.28.5 to 2.0.0-rc.1** (which brings native reftable support), along
+**0.28.5 to 2.0.0-rc.1** (which brings native reftable support), plus the
+security fixes libgit2 has made on `main` since, along
 with a move to Apple Silicon–only builds, XCFramework packaging for the iOS
 dependencies, and a round of defensive hardening at the libgit2 boundary.
 
@@ -13,7 +14,7 @@ At a glance:
 
 | Area | Before (`85e73a6a`) | Now |
 | --- | --- | --- |
-| libgit2 | 0.28.5 | 2.0.0-rc.1 |
+| libgit2 | 0.28.5 | 2.0.0-rc.1 and 74 later `main` commits (`afcf10523`) |
 | Architectures | x86_64 + arm64 | arm64 only |
 | iOS dependencies | fat static libraries | XCFrameworks (device + simulator slices) |
 | libgit2 init failure | silently ignored | logged, then `abort()` |
@@ -282,12 +283,42 @@ public surface. `-[NSData git_isBinary]` now calls libgit2's public
 `-[NSData git_containsNUL]` scans the bytes locally. Results are unchanged,
 including for empty data.
 
+### libgit2 security fixes since 2.0.0-rc.1
+
+The bundled libgit2 is `main` at `afcf10523`, 74 commits past 2.0.0-rc.1.
+Those commits carry the fixes released for the 1.9 line as libgit2 1.9.8,
+and they change no public header. Operations that were unsafe now fail
+instead:
+
+- **Checkout** no longer writes through a symlinked leading directory or
+  removes files beneath one. It names conflict files without reusing
+  existing entries or indexed paths and with their labels flattened.
+- **Apply** refuses a patch that reaches beyond a symbolic link, validates
+  paths before it reads the preimage, and reads symlink targets rather than
+  their contents.
+- **URLs** with control characters are rejected. User information is encoded
+  when a URL is formatted, and queries and fragments are no longer
+  percent-decoded.
+- **Objects and trees.** A tree with duplicate names fails to load. Objects
+  over the maximum object size are rejected when indexed or read from a
+  pack. Object ids of the wrong type are rejected.
+- **Push** checks that the remote uses the repository's object format.
+
+The next `main` commit, `a0dac33f` (libgit2 #7546), rewrites the status API.
+It was left out because it makes index-to-working-directory diffs and
+status refresh the index by default, best effort, where they used to leave
+it untouched. Its compatibility header also gives
+`GIT_STATUS_OPT_UPDATE_INDEX` the same bit as
+`GIT_STATUS_OPT_INCLUDE_UNREADABLE`, so a status that asks for unreadable
+files would also update the index.
+
 ## 4. If you call libgit2 directly
 
 ObjectiveGit deliberately exposes raw libgit2 handles
 (`-[GTRepository git_repository]`, `-[GTObject git_object]`, etc.) and its
 headers import libgit2's. Any code of yours using those handles is now
-compiled against **libgit2 2.0.0-rc.1**; the 1.x series renamed a large
+compiled against **libgit2 2.0.0-rc.1 plus `main` through `afcf10523`**,
+whose public headers match rc.1; the 1.x series renamed a large
 part of the API after 0.28. Renames you are most likely to hit:
 
 | libgit2 0.28 | libgit2 1.x |
